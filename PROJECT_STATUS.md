@@ -3,8 +3,11 @@
 _Last updated: 2026-12-09 — Phase 2 + page-deletion fix + redesign (v0.2.0)_
 
 ## Honest summary
-- **Phase 1** compiled and its package unit tests passed in GitHub Actions (run for commit 841690e). You installed it on your iPad and found the page-deletion bug and the plain UI.
-- **v0.2.0 (this change)** contains: the deletion fix, regression tests, a full visual redesign, and the Phase 2 PencilKit canvas. It was written on Windows without a compiler. **Its compile/test status is unknown until the Actions run finishes**, and the canvas has never been touched with an Apple Pencil. Nothing from Phase 2 is marked `[x]` yet.
+- **Phase 1** compiled and its package tests passed in CI. You installed it and found the page-deletion bug and the plain UI.
+- **v0.2.0** (deletion fix, redesign, Phase 2 canvas) first produced an EMPTY IPA (no executable -> Sideloadly "Main missing"). Cause: the code had compile errors, and the CI build step piped `xcodebuild` through `tee` without `pipefail`, so the failure was hidden and a hollow IPA was still uploaded. My earlier "all jobs passed" report for that run was wrong.
+- **Fixed:** CI now uses pipefail, verifies the .app (executable exists, arm64, bundle ID unchanged, iPad family) and the IPA (contains executable, >100 KB), and prints real errors as annotations. Two compile errors were fixed (non-public package initializer, malformed test).
+- **Now verified by CI (commit cb6968f):** 38 package tests + 12 SwiftData app tests pass with 0 failures; Release iPad build succeeds; IPA verified (executable 2.6 MB arm64, `com.personal.mathstylus.app`).
+- **Still NOT verified:** anything that needs a device — Pencil feel, zoom sharpness, laser pointer, visual design, and that Page 1 is no longer deleted by mistake. Those stay `[~]`.
 
 ## Environment facts
 - Dev machine: Windows 11, no Mac. Free Apple ID. Target: iPad 10th gen (A14, 4 GB), Apple Pencil 1st gen, iPadOS 18+.
@@ -18,13 +21,12 @@ Root cause could not be reproduced without a device. Defects found in the old fl
 New flow: `PageDeleteRequest` captures exact page UUIDs by value → `PageDeletion.plan` (pure, in `NotebookLogic`) → `LibraryService.deletePages(ids:...)` deletes only those IDs, renumbers survivors without changing identity or content, and picks the next page. Deleting every page is rejected. The confirmation names the page ("Delete Page 3?").
 **Needs your confirmation on the iPad** that Page 1 is no longer deleted when another page is chosen.
 
-## Verified
-- Phase 1 logic tests (sorting, folder rules, ordering, templates) — passed in CI on first run.
-- Phase 1 app compiled for iOS in CI.
+## Verified (by CI)
+- 38 package tests (sorting, folder rules, page ordering, templates, page deletion, vertical layout) pass.
+- 12 SwiftData tests of the real `LibraryService` (delete page 1/2/middle/last, all positions, min-one-page, other notebooks untouched, reorder, duplicate, template change keeps drawing) pass on an iPad simulator.
+- App builds for iPad (Release, arm64); IPA structure verified.
 
-## Written, NOT yet verified (v0.2.0)
-- `PageDeletion` + 10 package tests; 11 SwiftData service tests (`MathStylusTests`, run on an iPad simulator in CI).
-- `VerticalPageLayout` + 7 package tests.
+## Written, compiles + logic tested, NOT verified on device (v0.2.0)
 - Design system + redesigned Home, Library, Favorites, Recents, Settings, sidebar, tiles, covers, notebook screen.
 - PencilKit canvas: continuous vertical scroll of pages, pinch zoom, double-tap zoom, Apple Pencil writes / fingers scroll+zoom, PKToolPicker (pens, highlighter/marker, pencil, eraser, lasso, ruler, colors), undo/redo, custom laser pointer, debounced persistent drawing storage, page thumbnails with real handwriting, only nearby pages get live canvases.
 
