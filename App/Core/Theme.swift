@@ -61,4 +61,5 @@ enum PrefKey {
     static let accentHex = "pref.accentHex"
     static let sortOption = "pref.sortOption"
     static let defaultTemplate = "pref.defaultTemplate"
+    static let fingerDrawing = "pref.fingerDrawing"
 }

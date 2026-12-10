@@ -121,19 +121,23 @@ enum LibraryService {
         return copy
     }
 
-    /// Deletes pages but always keeps at least one page in the notebook. Returns how many were deleted.
+    /// Deletes exactly the pages whose IDs are given (never by position) and nothing else.
+    /// Rejected (returns the error, deletes nothing) if it would remove every page.
+    /// On success returns the plan, including which page to show next.
     @discardableResult
-    static func delete(pages: [Page], from notebook: Notebook, in context: ModelContext) -> Int {
-        let ids = Set(pages.map(\.id))
+    static func deletePages(ids: Set<UUID>, from notebook: Notebook, selected: UUID?, in context: ModelContext) -> Result<PageDeletionPlan, PageDeletionError> {
         let ordered = notebook.sortedPages
-        var toDelete = ordered.filter { ids.contains($0.id) }
-        if toDelete.count >= ordered.count { toDelete.removeLast(toDelete.count - (ordered.count - 1)) }
-        let deleteIDs = Set(toDelete.map(\.id))
-        for page in toDelete { context.delete(page) }
-        notebook.applyOrder(ordered.filter { !deleteIDs.contains($0.id) })
+        let result = PageDeletion.plan(orderedIDs: ordered.map(\.id), deleting: ids, selected: selected)
+        guard case .success(let plan) = result else { return result }
+
+        let doomed = Set(plan.deletedIDs)
+        for page in ordered where doomed.contains(page.id) { context.delete(page) }
+        // Survivors keep their identity and content; only their orderIndex is renumbered 0...n-1.
+        notebook.applyOrder(ordered.filter { !doomed.contains($0.id) })
         notebook.touch()
         save(context)
-        return toDelete.count
+        AppLog.info("Deleted \(doomed.count) page(s); \(plan.survivorIDs.count) remain")
+        return result
     }
 
     static func reorderPages(in notebook: Notebook, from source: IndexSet, to destination: Int, context: ModelContext) {

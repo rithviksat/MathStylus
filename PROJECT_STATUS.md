@@ -1,68 +1,54 @@
 # PROJECT_STATUS
 
-_Last updated: 2026-12-09 — end of Phase 1 code-writing session_
+_Last updated: 2026-12-09 — Phase 2 + page-deletion fix + redesign (v0.2.0)_
 
 ## Honest summary
-Phase 1 source code is written but has **never been compiled or run**. This Windows PC has no Swift/Xcode, so nothing is verified yet. The first real verification will be the GitHub Actions run (unit tests + iOS compile). Until that is green, Phase 1 is NOT complete and Phase 2 must not start.
+- **Phase 1** compiled and its package unit tests passed in GitHub Actions (run for commit 841690e). You installed it on your iPad and found the page-deletion bug and the plain UI.
+- **v0.2.0 (this change)** contains: the deletion fix, regression tests, a full visual redesign, and the Phase 2 PencilKit canvas. It was written on Windows without a compiler. **Its compile/test status is unknown until the Actions run finishes**, and the canvas has never been touched with an Apple Pencil. Nothing from Phase 2 is marked `[x]` yet.
 
 ## Environment facts
 - Dev machine: Windows 11, no Mac. Free Apple ID. Target: iPad 10th gen (A14, 4 GB), Apple Pencil 1st gen, iPadOS 18+.
-- Build path: GitHub Actions (macOS runner, public repo, source only) → unsigned IPA → Sideloadly/AltStore on Windows. See SETUP_NO_MAC.md.
-- Deployment target: iOS 17.0 (SwiftData). Free-signing limits: 7-day expiry, 3 apps, no iCloud/CloudKit.
+- Build path: GitHub Actions (macOS runner, public repo `rithviksat/MathStylus`, source only) → unsigned IPA → Sideloadly. See SETUP_NO_MAC.md.
+- Deployment target iOS 17.0. Free-signing limits: 7-day expiry, 3 apps, no iCloud.
 
-## Completed (verified)
-- Nothing yet.
+## Bug fixed: deleting the wrong page
+Root cause could not be reproduced without a device. Defects found in the old flow and removed:
+1. The confirmation alert read the pages to delete from `@State` that SwiftUI clears when the alert dismisses (action/binding ordering is not guaranteed), so the delete target was not pinned.
+2. Selection and deletion relied on array/positional state and on "keep at least one page" logic that silently trimmed the target list.
+New flow: `PageDeleteRequest` captures exact page UUIDs by value → `PageDeletion.plan` (pure, in `NotebookLogic`) → `LibraryService.deletePages(ids:...)` deletes only those IDs, renumbers survivors without changing identity or content, and picks the next page. Deleting every page is rejected. The confirmation names the page ("Delete Page 3?").
+**Needs your confirmation on the iPad** that Page 1 is no longer deleted when another page is chosen.
 
-## In progress — Phase 1 (code written, unverified)
-See `[~]` items in FEATURE_CHECKLIST.md.
+## Verified
+- Phase 1 logic tests (sorting, folder rules, ordering, templates) — passed in CI on first run.
+- Phase 1 app compiled for iOS in CI.
 
-## Not started
-Phases 2–8 (see roadmap in FEATURE_CHECKLIST.md).
+## Written, NOT yet verified (v0.2.0)
+- `PageDeletion` + 10 package tests; 11 SwiftData service tests (`MathStylusTests`, run on an iPad simulator in CI).
+- `VerticalPageLayout` + 7 package tests.
+- Design system + redesigned Home, Library, Favorites, Recents, Settings, sidebar, tiles, covers, notebook screen.
+- PencilKit canvas: continuous vertical scroll of pages, pinch zoom, double-tap zoom, Apple Pencil writes / fingers scroll+zoom, PKToolPicker (pens, highlighter/marker, pencil, eraser, lasso, ruler, colors), undo/redo, custom laser pointer, debounced persistent drawing storage, page thumbnails with real handwriting, only nearby pages get live canvases.
 
-## Architecture decisions
-- XcodeGen (`project.yml`) generates the Xcode project in CI; no hand-edited `.pbxproj`.
-- Pure logic lives in the Swift package `Packages/NotebookLogic` (sorting, folder-cycle rules, page ordering, naming, hex colors, template geometry) so it is unit-tested by `swift test` in CI. Future math engine, scribble geometry, word-problem logic follow the same pattern (separate packages).
-- SwiftData models: `Folder` (nested via `parent`/`subfolders`), `Notebook`, `Page`. `Page.drawingData` (external storage) is reserved for PKDrawing in Phase 2; paper settings are separate fields so changing a template never touches handwriting.
-- All structural edits go through `LibraryService` (single place for rules: min 1 page, cycle prevention, renumbering).
-- `PageBackgroundView` draws from `TemplateGeometry` so thumbnails/page/(later) PDF export share one source of truth.
-- Dialogs raised through an `@Observable AppRouter` in the environment; sheets/alerts are attached once in `RootView`.
-- Custom paper presets stored in UserDefaults (JSON) — local only.
+## Architecture decisions (new)
+- One `PagesScrollView` (UIScrollView) hosts all pages; each live page is `PageCanvasView` = `PaperBackgroundView` + `PKCanvasView` laid out in **page units** and scaled by a transform, so strokes keep their size across rotation/devices. Raster scale is raised for crispness and capped at 3.5× for memory.
+- `NotebookCanvasController` (@Observable) bridges SwiftUI ↔ UIKit: owns the shared `PKToolPicker`, debounced (0.7 s) off-main-thread `PKDrawing` serialization, flush on leave/background, undo state.
+- Drawing policy `.pencilOnly` by default (palm rejection + finger navigation); optional "Draw with finger" in Settings/⋯ menu (two fingers then scroll).
+- All canvases share the window's UndoManager; undo of a page whose canvas was recycled off-screen is skipped (known limitation).
+- Laser pointer is a separate overlay + Pencil-only gesture; it never writes to a page.
+- Pure logic goes in `Packages/NotebookLogic` so CI can test it.
 
-## Files created
-- `MathNotebook/project.yml`, `.gitignore`, `.github/workflows/build.yml`
-- `Packages/NotebookLogic/` — `Package.swift`, `Sorting.swift`, `Rules.swift`, `TemplateGeometry.swift`, `NotebookLogicTests.swift`
-- `App/App/` — `MathStylusApp.swift`, `RootView.swift`, `AppRouter.swift`
-- `App/Core/Theme.swift`
-- `App/Models/` — `Folder.swift`, `Notebook.swift`, `Page.swift`
-- `App/Persistence/LibraryService.swift`
-- `App/Dashboard/` — `HomeView.swift`, `SearchResultsView.swift`
-- `App/Folders/` — `LibraryView.swift`, `FolderEditorSheet.swift`, `MoveDestinationSheet.swift`
-- `App/Notebooks/` — `NotebookView.swift`, `NotebookEditorSheet.swift`
-- `App/Pages/` — `PagePreset.swift`, `PageSettingsSheet.swift`
-- `App/Settings/SettingsView.swift`
-- `App/SharedComponents/` — `PageBackgroundView.swift`, `Tiles.swift`
-- Docs: `FEATURE_CHECKLIST.md`, `PROJECT_STATUS.md`, `SETUP_NO_MAC.md`
+## Files created in v0.2.0
+`App/Canvas/` (PageCanvasView, PagesScrollView, NotebookCanvasController, NotebookCanvasView, LaserOverlayView, PageThumbnail), `App/Core/DesignSystem.swift`, `MathStylusTests/LibraryServiceTests.swift`, `Packages/NotebookLogic/.../PageDeletion.swift`, `VerticalPageLayout.swift`.
+## Files modified in v0.2.0
+`NotebookView`, `RootView`, `HomeView`, `LibraryView`, `Tiles`, `SettingsView`, `Theme` (pref key), `LibraryService` (new `deletePages`), `project.yml` (test target, v0.2.0), `build.yml` (app-test job), tests.
 
-## Files modified
-- None (greenfield).
+## Known limitations / risks
+- Expect possible compile errors in the new UIKit code; fix round after CI.
+- Shapes tool, straight-line/arrow tools, text/image/equation insertion, pixel-eraser customization beyond PencilKit's own, and per-pen favorites beyond PKToolPicker are NOT done yet (still `[ ]`).
+- Pencil 1 has no hover/squeeze/double-tap; PencilKit handles pressure/tilt.
+- Zoom crispness relies on raising `contentScaleFactor`; to be checked on device.
+- No backup/export yet (Phase 7): do not delete the app from the iPad.
 
-## Known bugs / risks
-- Unknown compile errors are likely: code was written without a compiler. Expect a fix round after the first CI run.
-- No app icon yet. No page content/canvas yet (Phase 2) — the page view shows paper only.
-- Cannot test Apple Pencil feel from Windows; every Pencil item will be "implemented, unverified on device" until the user confirms.
-- SwiftData store is not yet migrated/versioned; backup/recovery planned for Phase 7.
-
-## Hardware limitations (documented, nothing dropped)
-- 4 GB RAM: one model in memory at a time; any local LLM must be ≤ ~1.5B params 4-bit and optional (Phase 6).
-- Apple Pencil 1: pressure + tilt via PencilKit; no hover, squeeze, or double-tap.
-- No Apple Foundation Models / Apple Intelligence on A14.
-- Free signing: weekly re-install, no iCloud sync.
-
-## Testing results
-- Logic unit tests written (sorting, cycles, ordering, naming, hex, 8 template geometries). **Not yet run.**
-
-## Remaining tasks (next steps)
-1. User: create GitHub repo, push `MathNotebook/` contents, run Actions (SETUP_NO_MAC.md step 3).
-2. Send me the Actions logs (test + build). I fix compile/test failures until green.
-3. Sideload IPA, verify Phase 1 on iPad (checklist in SETUP_NO_MAC.md step 6).
-4. Only then mark Phase 1 `[x]` and start Phase 2 (Pencil canvas).
+## Remaining
+1. Read CI result; fix any failures.
+2. User installs v0.2.0 over the old app (SETUP_NO_MAC.md §5) and runs the checklist in §6–7.
+3. Mark verified items `[x]`; then Phase 3 (Scribble-to-Erase, handwriting).

@@ -25,6 +25,29 @@ jobs:
           name: test-logs
           path: "*.log"
 
+  test-app:
+    name: App tests (SwiftData, simulator)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Run app tests on an iPad simulator
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E "iPad" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "Using simulator $UDID"
+          xcodebuild -project MathStylus.xcodeproj -scheme MathStylus \
+            -destination "id=$UDID" -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee test-app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-test-log
+          path: test-app.log
+
   build-ios:
     name: Build unsigned IPA
     runs-on: macos-15

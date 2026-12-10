@@ -69,6 +69,148 @@ final class PageOrderingTests: XCTestCase {
     }
 }
 
+final class PageDeletionTests: XCTestCase {
+    private let ids = (0..<5).map { _ in UUID() } // pages 1...5
+
+    private func plan(_ deleting: [Int], selected: Int?) -> PageDeletionPlan? {
+        let result = PageDeletion.plan(orderedIDs: ids, deleting: Set(deleting.map { ids[$0] }), selected: selected.map { ids[$0] })
+        if case .success(let p) = result { return p }
+        return nil
+    }
+
+    func testDeletingPage1DeletesOnlyPage1() {
+        let p = plan([0], selected: 0)!
+        XCTAssertEqual(p.deletedIDs, [ids[0]])
+        XCTAssertEqual(p.survivorIDs, [ids[1], ids[2], ids[3], ids[4]])
+        XCTAssertEqual(p.nextSelection, ids[1])
+    }
+
+    func testDeletingPage2NeverTouchesPage1() {
+        let p = plan([1], selected: 1)!
+        XCTAssertEqual(p.deletedIDs, [ids[1]])
+        XCTAssertTrue(p.survivorIDs.contains(ids[0]))
+        XCTAssertEqual(p.survivorIDs, [ids[0], ids[2], ids[3], ids[4]])
+        XCTAssertEqual(p.nextSelection, ids[2])
+    }
+
+    func testDeletingMiddlePage() {
+        let p = plan([2], selected: 2)!
+        XCTAssertEqual(p.deletedIDs, [ids[2]])
+        XCTAssertEqual(p.survivorIDs, [ids[0], ids[1], ids[3], ids[4]])
+        XCTAssertEqual(p.nextSelection, ids[3])
+    }
+
+    func testDeletingLastPageSelectsPrevious() {
+        let p = plan([4], selected: 4)!
+        XCTAssertEqual(p.deletedIDs, [ids[4]])
+        XCTAssertEqual(p.survivorIDs, Array(ids[0...3]))
+        XCTAssertEqual(p.nextSelection, ids[3])
+    }
+
+    func testEveryPositionDeletesExactlyThatPage() {
+        for i in ids.indices {
+            let p = plan([i], selected: nil)!
+            XCTAssertEqual(p.deletedIDs, [ids[i]], "position \(i)")
+            XCTAssertEqual(p.survivorIDs.count, 4)
+            XCTAssertFalse(p.survivorIDs.contains(ids[i]))
+        }
+    }
+
+    func testSelectedPageKeptWhenAnotherPageDeleted() {
+        let p = plan([0], selected: 3)!
+        XCTAssertEqual(p.nextSelection, ids[3])
+    }
+
+    func testMultiDeleteAndSelectionFallsBackToNearest() {
+        let p = plan([3, 4], selected: 4)!
+        XCTAssertEqual(p.deletedIDs, [ids[3], ids[4]])
+        XCTAssertEqual(p.nextSelection, ids[2])
+        let q = plan([0, 1], selected: 0)!
+        XCTAssertEqual(q.nextSelection, ids[2])
+    }
+
+    func testUnknownIDsAreIgnoredAndOrderIsNotPositional() {
+        let result = PageDeletion.plan(orderedIDs: ids, deleting: [UUID()], selected: ids[0])
+        XCTAssertEqual(result, .failure(.nothingToDelete))
+        // Request order does not matter, only IDs.
+        let r2 = PageDeletion.plan(orderedIDs: ids, deleting: [ids[3], ids[1]], selected: nil)
+        if case .success(let p) = r2 { XCTAssertEqual(p.deletedIDs, [ids[1], ids[3]]) } else { XCTFail() }
+    }
+
+    func testDeletingAllPagesIsRejected() {
+        XCTAssertEqual(PageDeletion.plan(orderedIDs: ids, deleting: Set(ids), selected: nil), .failure(.wouldDeleteAllPages))
+        let one = [UUID()]
+        XCTAssertEqual(PageDeletion.plan(orderedIDs: one, deleting: Set(one), selected: one[0]), .failure(.wouldDeleteAllPages))
+    }
+
+    func testEmptyRequestRejected() {
+        XCTAssertEqual(PageDeletion.plan(orderedIDs: ids, deleting: [], selected: ids[0]), .failure(.nothingToDelete))
+    }
+}
+
+final class VerticalPageLayoutTests: XCTestCase {
+    private func pages(_ n: Int, w: Double = 600, h: Double = 800) -> [PageDescriptor] {
+        (0..<n).map { _ in PageDescriptor(id: UUID(), width: w, height: h) }
+    }
+
+    func testFramesStackInOrderWithoutOverlap() {
+        let p = pages(4)
+        let r = VerticalPageLayout.compute(pages: p, viewportWidth: 1000, maxPageWidth: 900, horizontalMargin: 24, spacing: 20, topInset: 10, bottomInset: 100)
+        XCTAssertEqual(r.frames.map(\.id), p.map(\.id))
+        for (a, b) in zip(r.frames, r.frames.dropFirst()) { XCTAssertEqual(b.y, a.maxY + 20, accuracy: 0.001) }
+        XCTAssertEqual(r.frames[0].y, 10)
+        XCTAssertEqual(r.contentHeight, r.frames.last!.maxY + 100, accuracy: 0.001)
+    }
+
+    func testWidthIsCappedAndCentered() {
+        let r = VerticalPageLayout.compute(pages: pages(1), viewportWidth: 1400, maxPageWidth: 900)
+        XCTAssertEqual(r.frames[0].width, 900)
+        XCTAssertEqual(r.frames[0].x, 250, accuracy: 0.001)
+        XCTAssertEqual(r.frames[0].scale, 900.0 / 600.0, accuracy: 0.0001)
+    }
+
+    func testNarrowViewportShrinksPages() {
+        let r = VerticalPageLayout.compute(pages: pages(1), viewportWidth: 500, horizontalMargin: 24)
+        XCTAssertEqual(r.frames[0].width, 452, accuracy: 0.001)
+        XCTAssertEqual(r.frames[0].height, 800 * (452.0 / 600.0), accuracy: 0.001)
+    }
+
+    func testMixedPageSizesKeepAspect() {
+        let p = [PageDescriptor(id: UUID(), width: 612, height: 792), PageDescriptor(id: UUID(), width: 700, height: 700)]
+        let r = VerticalPageLayout.compute(pages: p, viewportWidth: 800)
+        XCTAssertEqual(r.frames[0].height / r.frames[0].width, 792.0 / 612.0, accuracy: 0.0001)
+        XCTAssertEqual(r.frames[1].height / r.frames[1].width, 1.0, accuracy: 0.0001)
+    }
+
+    func testEmptyNotebookLayout() {
+        let r = VerticalPageLayout.compute(pages: [], viewportWidth: 800, topInset: 16, bottomInset: 140)
+        XCTAssertTrue(r.frames.isEmpty)
+        XCTAssertEqual(r.contentHeight, 156)
+    }
+
+    func testVisibleIndicesWindow() {
+        let r = VerticalPageLayout.compute(pages: pages(10), viewportWidth: 800)
+        let f = r.frames
+        let range = VerticalPageLayout.visibleIndices(frames: f, minY: f[4].y + 10, maxY: f[4].y + 100, overscan: 0)
+        XCTAssertEqual(range, 4..<5)
+        let withOverscan = VerticalPageLayout.visibleIndices(frames: f, minY: f[4].y + 10, maxY: f[4].y + 100, overscan: 1100)
+        XCTAssertTrue(withOverscan.contains(3) && withOverscan.contains(4) && withOverscan.contains(5))
+        XCTAssertFalse(withOverscan.contains(0))
+        XCTAssertEqual(VerticalPageLayout.visibleIndices(frames: f, minY: 1e9, maxY: 1e9 + 10, overscan: 0).count, 0)
+    }
+
+    func testCurrentIndex() {
+        let f = VerticalPageLayout.compute(pages: pages(3), viewportWidth: 800).frames
+        XCTAssertEqual(VerticalPageLayout.currentIndex(frames: f, centerY: f[1].y + 5), 1)
+        XCTAssertEqual(VerticalPageLayout.currentIndex(frames: f, centerY: -500), 0)
+        XCTAssertEqual(VerticalPageLayout.currentIndex(frames: f, centerY: 1e9), 2)
+        // gap between page 0 and 1 resolves to the nearer page
+        let gapY = f[0].maxY + 3
+        XCTAssertEqual(VerticalPageLayout.currentIndex(frames: f, centerY: gapY), 0)
+        XCTAssertNil(VerticalPageLayout.currentIndex(frames: [], centerY: 0))
+    }
+}
+
 final class NamingTests: XCTestCase {
     func testCopyNames() {
         XCTAssertEqual(UniqueName.copyName(of: "Algebra", existing: ["Algebra"]), "Algebra copy")

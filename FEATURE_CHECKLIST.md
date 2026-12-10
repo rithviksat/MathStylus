@@ -21,18 +21,24 @@ Phase tags: P1 Foundation · P2 Pencil · P3 Scribble/Handwriting · P4 Math int
 
 ## §6 Notebook & pages (P1)
 - [~] Create / delete / duplicate / rename / reorder / move pages, insert between, navigate, multi-select
+- [~] Page delete bug fixed: ID-based deletion with confirmation (logic + SwiftData tests written; confirm on iPad)
 - [ ] Export single page / whole notebook (P7)
 - [~] Templates: blank, lined, grid, dotted, Cornell, graph, math grid, worksheet
 - [~] Custom paper color, grid color, spacing, page size, margins
 - [~] Reusable custom presets
 - [~] Change template without losing handwriting (appearance fields only; drawing untouched)
 
-## §7 Pencil engine (P2)
-- [ ] PencilKit canvas, finger pan, palm rejection, pinch zoom, large pages
-- [ ] Pen styles/colors/thickness/opacity, presets, recent colors
-- [ ] Highlighter · Eraser (stroke + pixel) · Laser pointer · Lasso (move/resize/rotate/copy/cut/paste/duplicate/delete/recolor)
-- [ ] Undo / redo · Shapes · Straight lines · Arrows · Ruler
-- [ ] Text, image, equation insertion · Selection tool · Hand tool
+## §7 Pencil engine (P2)  — code written in v0.2.0, none verified on device yet
+- [~] PencilKit canvas, finger pan/zoom, palm rejection (Pencil-only drawing policy), pinch zoom, large pages, continuous vertical page scrolling
+- [~] Pen styles/colors/thickness/opacity (PKToolPicker: pen, marker, pencil, + more), recent colors (picker)
+- [ ] Favorite pen presets (app-level, beyond picker)
+- [~] Highlighter (marker) · Eraser stroke + pixel (PKToolPicker) · Lasso (PKToolPicker: move/resize/rotate/copy/cut/paste/duplicate/delete/recolor) · Ruler
+- [~] Laser pointer (own overlay, color + size, fade-out, never saved)
+- [~] Undo / redo (toolbar buttons + picker)
+- [~] Persistent drawing storage (debounced, off-main-thread serialization)
+- [~] Page thumbnails show real handwriting
+- [ ] Shapes · Straight lines · Arrows (snap-to-shape)
+- [ ] Text, image, equation insertion · Selection tool · Hand tool (finger already pans)
 
 ## §8 Scribble-to-Erase (P3, REQUIRED)
 - [ ] Scribble detection (zigzag classification vs normal writing)

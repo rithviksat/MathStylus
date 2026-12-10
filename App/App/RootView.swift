@@ -1,10 +1,10 @@
 import SwiftUI
 import SwiftData
 
-enum SidebarItem: Hashable, CaseIterable, Identifiable {
+enum SidebarItem: Hashable {
     case home, library, favorites, recents, settings
+    case folder(UUID)
 
-    var id: Self { self }
     var title: String {
         switch self {
         case .home: return "Home"
@@ -12,6 +12,7 @@ enum SidebarItem: Hashable, CaseIterable, Identifiable {
         case .favorites: return "Favorites"
         case .recents: return "Recents"
         case .settings: return "Settings"
+        case .folder: return "Folder"
         }
     }
     var symbol: String {
@@ -21,12 +22,14 @@ enum SidebarItem: Hashable, CaseIterable, Identifiable {
         case .favorites: return "star"
         case .recents: return "clock"
         case .settings: return "gearshape"
+        case .folder: return "folder"
         }
     }
 }
 
 struct RootView: View {
     @Environment(\.modelContext) private var context
+    @Query(filter: #Predicate<Folder> { $0.isPinned }, sort: \Folder.name) private var pinnedFolders: [Folder]
     @State private var router = AppRouter()
     @State private var selection: SidebarItem? = .home
 
@@ -34,15 +37,36 @@ struct RootView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section {
-                    ForEach([SidebarItem.home, .library, .favorites, .recents]) { item in
+                    ForEach([SidebarItem.home, .library, .favorites, .recents], id: \.self) { item in
                         Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
+                if !pinnedFolders.isEmpty {
+                    Section("Pinned Folders") {
+                        ForEach(pinnedFolders) { folder in
+                            Label {
+                                Text(folder.name)
+                            } icon: {
+                                Image(systemName: folder.iconName).foregroundStyle(Color(hex: folder.colorHex))
+                            }
+                            .tag(SidebarItem.folder(folder.id))
+                        }
                     }
                 }
                 Section {
                     Label(SidebarItem.settings.title, systemImage: SidebarItem.settings.symbol).tag(SidebarItem.settings)
                 }
             }
+            .listStyle(.sidebar)
             .navigationTitle("MathStylus")
+            .safeAreaInset(edge: .bottom) {
+                Button { router.sheet = .newNotebook(folder: nil) } label: {
+                    Label("New Notebook", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PillButtonStyle(prominent: true))
+                .padding(.horizontal, 16).padding(.bottom, 12)
+            }
         } detail: {
             NavigationStack {
                 detailContent
@@ -76,6 +100,8 @@ struct RootView: View {
         case .favorites: FavoritesView()
         case .recents: RecentsView()
         case .settings: SettingsView()
+        case .folder(let id):
+            if let folder = pinnedFolders.first(where: { $0.id == id }) { LibraryView(folder: folder) } else { HomeView() }
         }
     }
 

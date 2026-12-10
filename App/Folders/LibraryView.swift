@@ -26,39 +26,37 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             if folders.isEmpty && notebooks.isEmpty {
-                EmptyLibraryView(isRoot: folder == nil)
-                    .padding(.top, 80)
+                EmptyLibraryView(isRoot: folder == nil, folder: folder).padding(.top, 60)
             } else {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 30) {
                     if !folders.isEmpty {
-                        SectionHeader(title: "Folders")
-                        LazyVGrid(columns: tileColumns, spacing: 24) {
+                        SectionHeader(title: "Folders", trailing: "\(folders.count)")
+                        LazyVGrid(columns: tileColumns, spacing: 22) {
                             ForEach(folders) { FolderTile(folder: $0) }
                         }
                     }
                     if !notebooks.isEmpty {
-                        SectionHeader(title: "Notebooks")
-                        LazyVGrid(columns: tileColumns, spacing: 24) {
+                        SectionHeader(title: "Notebooks", trailing: "\(notebooks.count)")
+                        LazyVGrid(columns: tileColumns, spacing: 26) {
                             ForEach(notebooks) { NotebookTile(notebook: $0) }
                         }
                     }
                 }
-                .padding(24)
+                .padding(28)
+                .frame(maxWidth: 1100).frame(maxWidth: .infinity)
+                .animation(.snappy, value: folders.count + notebooks.count)
             }
         }
+        .screenBackground()
         .navigationTitle(folder?.name ?? "Library")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Picker("Sort By", selection: $sortRaw) {
                         ForEach(SortOption.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                     }
                 } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Button { router.sheet = .newFolder(parent: folder) } label: { Label("New Folder", systemImage: "folder.badge.plus") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Button { router.sheet = .newNotebook(folder: folder) } label: { Label("New Notebook", systemImage: "square.and.pencil") }
             }
         }
@@ -67,15 +65,15 @@ struct LibraryView: View {
 
 struct EmptyLibraryView: View {
     let isRoot: Bool
+    var folder: Folder? = nil
     @Environment(AppRouter.self) private var router
 
     var body: some View {
-        ContentUnavailableView {
-            Label(isRoot ? "Your library is empty" : "This folder is empty", systemImage: "books.vertical")
-        } description: {
-            Text("Create a notebook to start writing, or a folder to organize your subjects.")
-        } actions: {
-            Button("New Notebook") { router.sheet = .newNotebook(folder: nil) }.buttonStyle(.borderedProminent)
-        }
+        EmptyStateView(
+            symbol: "books.vertical",
+            title: isRoot ? "Your library is empty" : "This folder is empty",
+            message: "Create a notebook to start writing, or a folder to organize your subjects.",
+            actionTitle: "New Notebook"
+        ) { router.sheet = .newNotebook(folder: folder) }
     }
 }

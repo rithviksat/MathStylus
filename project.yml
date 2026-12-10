@@ -38,6 +38,27 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.mathstylus.app
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         GENERATE_INFOPLIST_FILE: NO
+  MathStylusTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MathStylusTests
+    dependencies:
+      - target: MathStylus
+      - package: NotebookLogic
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.mathstylus.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MathStylus:
+    build:
+      targets:
+        MathStylus: all
+        MathStylusTests: [test]
+    test:
+      targets:
+        - MathStylusTests

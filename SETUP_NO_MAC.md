@@ -43,8 +43,16 @@ git push -u origin main
 
 **Free Apple ID limits:** the app stops opening after **7 days** — repeat step 4 (same IPA is fine). Your notebooks are kept as long as you *update/re-install over the existing app* and do **not delete** it. Max 3 sideloaded apps at once.
 
-## 5. Updating the app
-Edit code → `git add . ; git commit -m "msg" ; git push` → wait for green Actions → download new IPA → Sideloadly install again (over the old one — data stays).
+## 5. Updating the app WITHOUT losing your notebooks
+Your notebooks live inside the app's private storage on the iPad. They survive an update **only if the new version is installed over the old one**. Follow exactly:
+1. **Do NOT delete MathStylus from the iPad** (deleting erases all notebooks).
+2. Download the new `MathStylus.ipa` from the green Actions run (Artifacts → `MathStylus-ipa`).
+3. Open Sideloadly, drag in the new IPA, pick the iPad, and sign in with the **same Apple ID you used before** (a different Apple ID creates a different app identity and the install can fail or start empty).
+4. Press Start. Sideloadly replaces the app in place; the iPad keeps the data.
+5. Open the app and check your notebooks are still there. Do this check with a notebook you don't mind losing the first time you update.
+Also: repeat this install every 7 days (free Apple ID) — same steps keep your data.
+Version 0.2.0 does not change the data format, so existing notebooks and pages load as before.
+Backup/export to Files comes in Phase 7; until then there is no second copy of your notes.
 
 ## 6. Phase 1 on-device test list (tell me results)
 - [ ] Create folder, rename it, change color/icon; create a subfolder; move folder into another; try moving it into its own subfolder (should be refused).
@@ -56,8 +64,24 @@ Edit code → `git add . ; git commit -m "msg" ; git push` → wait for green Ac
 - [ ] Light/dark mode and accent color in Settings.
 - [ ] Rotate iPad portrait/landscape.
 
-## 7. Apple Pencil testing (from Phase 2)
-I will give a checklist per tool. Pencil 1 supports pressure and tilt; there is no hover/double-tap.
+## 7. v0.2.0 test list (tell me what works and what doesn't)
+**Page deletion (the bug):**
+- [ ] Notebook with 5 pages. Long-press Page 3 in the sidebar → Delete Page… → dialog says "Delete Page 3?" → Delete. Only page 3 disappears; page 1 is still there with its writing.
+- [ ] Repeat for Page 1, the last page, and with ⋯ menu → "Delete Page N…" (deletes the page you're viewing).
+- [ ] Select → tick two pages → trash → both go, others stay.
+- [ ] Try to delete the only page: it should refuse.
+
+**Apple Pencil canvas:**
+- [ ] Open a notebook: pages stack vertically; scroll with one finger; pinch to zoom; double-tap to zoom in/out.
+- [ ] Pencil writes; finger never leaves ink (finger just scrolls). Resting your palm doesn't draw.
+- [ ] Tool palette at the bottom: try pen, marker (highlighter), pencil, eraser (stroke and pixel), lasso (select, move, resize, copy/delete), ruler, colors, thickness.
+- [ ] Undo / redo buttons in the top bar.
+- [ ] Laser pointer button: draw with the Pencil → glowing trail fades; nothing is saved; change color/size with the dot menu.
+- [ ] Write on page 1, scroll to page 3, write, force-quit the app, reopen: both are still there.
+- [ ] Change the paper (doc icon) on a page with writing: writing stays.
+- [ ] Page thumbnails in the sidebar show your handwriting.
+- [ ] Zoomed-in ink looks sharp (not blurry); scrolling feels smooth; no lag while writing.
+- [ ] Pencil 1 has no hover/double-tap; pressure and tilt should affect ink.
 
 ## 8. Preserving your data
 - Don't delete the app from the iPad (that erases its data).
