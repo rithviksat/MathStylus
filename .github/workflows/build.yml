@@ -1,0 +1,57 @@
+name: Build and Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-logic:
+    name: Unit tests (Swift packages)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Run NotebookLogic tests
+        working-directory: Packages/NotebookLogic
+        run: swift test 2>&1 | tee ../../test-notebooklogic.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-logs
+          path: "*.log"
+
+  build-ios:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    needs: test-logic
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build for iPad (no signing)
+        run: |
+          xcodebuild -project MathStylus.xcodeproj -scheme MathStylus \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MathStylus.app Payload/
+          zip -qry MathStylus.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MathStylus-ipa
+          path: MathStylus.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log

@@ -1,0 +1,23 @@
+# Xcode / SwiftPM generated
+*.xcodeproj
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.ipa
+*.log
+Payload/
+App/Info.plist
+
+# Never commit personal data or secrets
+*.key
+*.p12
+*.mobileprovision
+.env
+secrets*
+Backups/
+Notebooks-export/
+*.pdf
+*.notebook
+.DS_Store
