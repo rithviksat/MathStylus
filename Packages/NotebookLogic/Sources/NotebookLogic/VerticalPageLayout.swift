@@ -18,12 +18,24 @@ public struct PageFrame: Equatable, Sendable {
     /// displayed size / page units. Drawing coordinates stay in page units regardless of this.
     public let scale: Double
     public var maxY: Double { y + height }
+
+    public init(id: UUID, x: Double, y: Double, width: Double, height: Double, scale: Double) {
+        self.id = id; self.x = x; self.y = y; self.width = width; self.height = height; self.scale = scale
+    }
 }
 
 public struct VerticalLayoutResult: Equatable, Sendable {
     public let frames: [PageFrame]
     public let contentWidth: Double
     public let contentHeight: Double
+
+    public init(frames: [PageFrame], contentWidth: Double, contentHeight: Double) {
+        self.frames = frames
+        self.contentWidth = contentWidth
+        self.contentHeight = contentHeight
+    }
+
+    public static let empty = VerticalLayoutResult(frames: [], contentWidth: 0, contentHeight: 0)
 }
 
 /// Continuous vertical stack of pages (like Goodnotes' scroll mode). Pure math, unit-tested.

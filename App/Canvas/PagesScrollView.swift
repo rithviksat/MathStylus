@@ -9,7 +9,7 @@ final class PagesScrollView: UIScrollView, UIScrollViewDelegate {
 
     private let container = UIView()
     private var specs: [PageSpec] = []
-    private var layout = VerticalLayoutResult(frames: [], contentWidth: 0, contentHeight: 0)
+    private var layout = VerticalLayoutResult.empty
     private var live: [UUID: PageCanvasView] = [:]
     private var lastWidth: CGFloat = 0
     private var policy: PKCanvasViewDrawingPolicy = .pencilOnly

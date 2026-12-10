@@ -29,8 +29,7 @@ final class SortingTests: XCTestCase {
 
     func testStableForEqualKeys() {
         let d = Date()
-        let items = ["b", "a", "c"].map { Item(name: "same", created: d, modified: d, pinned: false) }
-            .enumerated().map { Item(name: "same\($0.offset)", created: d, modified: d, pinned: false) }
+        let items = (0..<3).map { i in Item(name: "same\(i)", created: d, modified: d, pinned: false) }
         XCTAssertEqual(sorted(items, .created), ["same0", "same1", "same2"])
     }
 }
