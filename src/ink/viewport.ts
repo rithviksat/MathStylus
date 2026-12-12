@@ -26,6 +26,8 @@ export interface ViewportCallbacks {
   onInkActivity?(): void;
   /** A scribble just erased `count` strokes (already one undo step). */
   onScribbleErased?(count: number): void;
+  /** A scribble landed next to writing but touched none of it, so it was kept as ink. */
+  onScribbleMissed?(): void;
   /** Hold-to-snap replaced a rough stroke with a clean shape (one undo step). */
   onShapeSnapped?(kind: string): void;
   /** Text tool: the pen tapped empty page space at this page position. */
@@ -757,10 +759,19 @@ export class NotebookViewport {
     const sc = this.o.getScribble();
     if (!sc.enabled || live.tool === "highlighter" || live.raw.length < 24) return false;
     const analysis = analyzeScribble(live.raw, sc);
-    if (!analysis.isScribble) return false;
+    if (!analysis.isScribble) {
+      // Say why a scribble-like stroke was not treated as one, so it can be tuned.
+      if (analysis.flips >= 2 && analysis.length >= 30) this.inkLog(`not a scribble: ${analysis.flips} sweeps (needs ${analysis.needed.flips}), ratio ${analysis.ratio.toFixed(1)} (needs ${analysis.needed.ratio.toFixed(1)})`);
+      return false;
+    }
     const strokes = store.strokes(live.frame.id);
     const targets = findScribbleTargets(live.raw, strokes, sc, analysis.bounds);
-    if (targets.ids.size === 0) return false;
+    if (targets.ids.size === 0) {
+      this.inkLog(`scribble (${analysis.flips} sweeps) but nothing under it; ${targets.nearby} strokes nearby — kept as ink`);
+      if (targets.nearby > 0) this.o.callbacks.onScribbleMissed?.();
+      return false;
+    }
+    this.inkLog(`scribble (${analysis.flips} sweeps) erased ${targets.ids.size}: ${targets.crossed} crossed, ${targets.covered} covered, ${targets.reason}`);
     store.commit([removeStrokes(live.frame.id, strokes, targets.ids)]);
     this.o.callbacks.onScribbleErased?.(targets.ids.size);
     return true;

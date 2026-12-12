@@ -90,6 +90,7 @@ export function NotebookScreen({ id }: { id: string }) {
             .then((row) => useObjects.getState().edit(row.id));
         },
         onTapEmpty: () => useObjects.getState().clear(),
+        onScribbleMissed: () => useUI.getState().showToast("That scribble didn’t touch any writing, so it was kept as ink"),
         onShapeSnapped: (kind) => useUI.getState().showToast(`Snapped to ${kind}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
         onSettled: (zoom) => setQuality(zoom < 1.3 ? 1 : zoom < 2.2 ? 2 : zoom < 3.2 ? 3 : 4)
       }

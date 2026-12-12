@@ -163,3 +163,66 @@ describe("grouping", () => {
     expect(clusterStrokes([body, dot, ...word("x", 112, 100, 2)], "word").some((c) => c.ids.includes("body") && c.ids.includes("dot"))).toBe(true);
   });
 });
+
+describe("scribble reliability (round 2)", () => {
+  const A = word("a", 100, 100); // bars at x = 100, 112, 124, 136, 148 (y 100..126)
+
+  it("detects a fast scribble that only produced a handful of pen samples", () => {
+    const sevenPoints: [number, number][] = [[90, 100], [150, 104], [90, 108], [150, 112], [90, 116], [150, 120], [90, 124]];
+    expect(sevenPoints).toHaveLength(7);
+    expect(analyzeScribble(flat(sevenPoints), DEFAULT_SCRIBBLE).isScribble).toBe(true);
+  });
+
+  it("detects a loose, looping (circular) scribble", () => {
+    const loops: [number, number][] = Array.from({ length: 150 }, (_, i) => {
+      const t = (i / 149) * 6 * Math.PI; // three full loops
+      return [120 + 30 * Math.cos(t) + t * 0.6, 113 + 13 * Math.sin(t)];
+    });
+    expect(analyzeScribble(flat(loops), DEFAULT_SCRIBBLE).isScribble).toBe(true);
+    const oneCircle: [number, number][] = Array.from({ length: 41 }, (_, i) => [100 + 30 * Math.cos((i / 40) * 2 * Math.PI), 100 + 30 * Math.sin((i / 40) * 2 * Math.PI)]);
+    expect(analyzeScribble(flat(oneCircle), DEFAULT_SCRIBBLE).isScribble).toBe(false);
+  });
+
+  it("detects a diagonal scribble", () => {
+    const base = zigzag(0, 0, 70, 28, 7);
+    const a = (35 * Math.PI) / 180;
+    const rotated = base.map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a) + 100, x * Math.sin(a) + y * Math.cos(a) + 100] as [number, number]);
+    expect(analyzeScribble(flat(rotated), DEFAULT_SCRIBBLE).isScribble).toBe(true);
+  });
+
+  it("scribbling only the middle band over most of a word still erases the whole word", () => {
+    const t = targets(zigzag(94, 108, 132, 118, 8), [...A, ...word("b", 200, 100)]); // crosses bars 0-2 (3 of 5)
+    expect(ids(t)).toEqual(A.map((s) => s.id).sort());
+  });
+
+  it("erases strokes the scribble covers even if it never touched them (a loop around a small mark)", () => {
+    const mark = stroke([[120, 112], [120.6, 118]], "mark");
+    const loops: [number, number][] = Array.from({ length: 120 }, (_, i) => {
+      const t = (i / 119) * 6 * Math.PI;
+      return [120 + 30 * Math.cos(t), 115 + 14 * Math.sin(t)];
+    });
+    const t = targets(loops, [mark, ...word("w", 200, 100)]);
+    expect(t.ids.has("mark")).toBe(true);
+    expect(t.crossed).toBe(0);
+    expect(t.covered).toBe(1);
+  });
+
+  it("does not erase a neighbouring stroke that is only close to the scribble", () => {
+    const t = targets(zigzag(152, 96, 192, 130), A);
+    expect(t.ids.size).toBe(0);
+    expect(t.nearby).toBeGreaterThan(0); // a near miss, which the app reports instead of staying silent
+  });
+
+  it("reports blank paper as nothing nearby", () => {
+    const t = targets(zigzag(400, 300, 460, 330), A);
+    expect(t.ids.size).toBe(0);
+    expect(t.nearby).toBe(0);
+  });
+
+  it("explains itself: how many sweeps it saw versus what it needed", () => {
+    const a = analyzeScribble(flat(zigzag(0, 0, 60, 24, 2)), DEFAULT_SCRIBBLE);
+    expect(a.isScribble).toBe(false);
+    expect(a.flips).toBe(2);
+    expect(a.needed.flips).toBe(4);
+  });
+});

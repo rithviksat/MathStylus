@@ -20,14 +20,14 @@ async function writeWord(page: Page, x: number, y = 120): Promise<void> {
 }
 
 /** Back-and-forth scribble with the mouse (acts as the pen on desktop). */
-async function scribble(page: Page, x0: number, y0: number, x1: number, y1: number, passes = 8): Promise<void> {
+async function scribble(page: Page, x0: number, y0: number, x1: number, y1: number, passes = 8, steps = 6): Promise<void> {
   const b = await visiblePageBox(page);
   await page.mouse.move(b.x + x0, b.y + y0);
   await page.mouse.down();
   for (let k = 0; k < passes; k++) {
     const y = y0 + ((y1 - y0) * (k + 1)) / passes;
     const toX = k % 2 === 0 ? x1 : x0;
-    await page.mouse.move(b.x + toX, b.y + y, { steps: 6 });
+    await page.mouse.move(b.x + toX, b.y + y, { steps });
   }
   await page.mouse.up();
 }
@@ -96,4 +96,46 @@ test("the scribble setting can be toggled from the Pen options", async ({ page }
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mathstylus.settings")!).state.scribble.enabled)).toBe(false);
+});
+
+test("a quick scribble with very few pen samples still erases the word", async ({ page }) => {
+  await fresh(page, "Scribble quick");
+  await writeWord(page, 100);
+  await writeWord(page, 260);
+  await expect.poll(() => strokeCount(page)).toBe(6);
+  await scribble(page, 88, 108, 146, 162, 8, 1); // one sample per pass: coarse, like a fast hand
+  await expect.poll(() => strokeCount(page)).toBe(3);
+});
+
+test("a loose looping scribble over a word erases it", async ({ page }) => {
+  await fresh(page, "Scribble loops");
+  await writeWord(page, 100);
+  await writeWord(page, 260);
+  const b = await visiblePageBox(page);
+  await page.mouse.move(b.x + 114 + 44, b.y + 137);
+  await page.mouse.down();
+  for (let i = 1; i <= 120; i++) {
+    const t = (i / 120) * 6 * Math.PI;
+    await page.mouse.move(b.x + 114 + 44 * Math.cos(t), b.y + 137 + 28 * Math.sin(t));
+  }
+  await page.mouse.up();
+  await expect.poll(() => strokeCount(page)).toBe(3);
+});
+
+test("a scribble that lands beside writing without touching it is kept as ink and says so", async ({ page }) => {
+  await fresh(page, "Scribble near miss");
+  await writeWord(page, 100);
+  await scribble(page, 134, 108, 172, 162); // right next to the last bar, not on it
+  await expect(page.locator(".toast")).toContainText("didn’t touch any writing");
+  await expect.poll(() => strokeCount(page)).toBe(4); // 3 bars + the scribble kept as ink
+});
+
+test("diagnostics explain what a scribble did", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("mathstylus.settings", JSON.stringify({ state: { showDiagnostics: true }, version: 1 }));
+  });
+  await fresh(page, "Scribble log");
+  await writeWord(page, 100);
+  await scribble(page, 88, 108, 146, 162);
+  await expect(page.getByRole("log", { name: "Input diagnostics" })).toContainText("sweeps) erased 3");
 });
