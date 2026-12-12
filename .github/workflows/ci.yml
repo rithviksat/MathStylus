@@ -45,7 +45,7 @@ jobs:
         run: |
           for f in unit.log e2e.log; do
             [ -f "$f" ] || continue
-            tail -n 40 "$f" | sed 's/\[[0-9;]*m//g' | grep -v '^\s*$' | cut -c1-300 | while read -r l; do echo "::error title=$f::$l"; done
+            tail -n 40 "$f" | grep -v '^\s*$' | cut -c1-300 | while read -r l; do echo "::error title=$f::$l"; done
           done || true
       - uses: actions/upload-artifact@v4
         if: failure()
