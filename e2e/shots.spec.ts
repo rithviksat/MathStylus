@@ -1,0 +1,32 @@
+import { test } from "@playwright/test";
+import { createNotebook, drawLine, openApp, openNotebook, pickTool } from "./helpers";
+
+test("screenshots for design review", async ({ page }) => {
+  test.skip(!process.env.SHOTS, "design screenshots only on demand");
+  await openApp(page);
+  await page.evaluate(() => new Promise<void>((r) => { const q = indexedDB.deleteDatabase("mathstylus"); q.onsuccess = q.onerror = q.onblocked = () => r(); }));
+  await page.reload();
+  await page.screenshot({ path: "e2e/shots/1-empty.png" });
+  for (const t of ["Algebra", "Calculus", "Geometry"]) await createNotebook(page, t);
+  await page.getByRole("button", { name: "New Folder" }).first().click();
+  await page.locator("#fname").fill("Semester 1");
+  await page.getByRole("button", { name: "Create" }).click();
+  await page.screenshot({ path: "e2e/shots/2-home.png" });
+  await page.getByRole("link", { name: "Library" }).click();
+  await page.screenshot({ path: "e2e/shots/3-library.png" });
+  await page.getByRole("link", { name: "Library" }).click();
+  await openNotebook(page, "Algebra");
+  await drawLine(page, [90, 120], [330, 150]);
+  await drawLine(page, [90, 190], [330, 170]);
+  await pickTool(page, "Highlighter");
+  await drawLine(page, [90, 260], [330, 260]);
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: "e2e/shots/4-notebook.png" });
+  await page.getByRole("button", { name: "Add page" }).click();
+  await page.getByRole("menuitem", { name: "New Graph Paper Page" }).click();
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: "e2e/shots/5-two-pages.png" });
+  await page.getByRole("button", { name: "Back to library" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.screenshot({ path: "e2e/shots/6-settings.png" });
+});

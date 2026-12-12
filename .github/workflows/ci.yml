@@ -1,0 +1,100 @@
+name: CI and Deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Explicit bash => -eo pipefail, so a failing command can never be hidden by a pipe.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, unit tests, browser tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: |
+          npm test 2>&1 | tee unit.log
+          grep -E "Tests +[0-9]+ passed" unit.log | while read -r l; do echo "::notice title=Unit tests::$l"; done
+      - name: Install browsers (Chromium + WebKit)
+        run: npx playwright install --with-deps chromium webkit
+      - name: Browser tests (Chromium + WebKit)
+        run: |
+          npx playwright test 2>&1 | tee e2e.log
+          grep -E "[0-9]+ passed" e2e.log | tail -1 | while read -r l; do echo "::notice title=Browser tests::$l"; done
+      - name: Surface failures
+        if: failure()
+        run: |
+          grep -hE "✘|FAIL|Error:|failed" unit.log e2e.log 2>/dev/null | head -25 | cut -c1-300 | while read -r l; do echo "::error title=Test failure::$l"; done || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          if-no-files-found: ignore
+
+  build:
+    name: Production build
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build for GitHub Pages (base path /MathStylus/)
+        env:
+          BASE_PATH: /MathStylus/
+        run: npm run build
+      - name: Verify the build is installable and offline-capable
+        run: |
+          test -f dist/index.html
+          test -f dist/sw.js
+          test -f dist/manifest.webmanifest
+          grep -q '"start_url":"/MathStylus/"' dist/manifest.webmanifest || { echo "::error::manifest start_url is wrong"; cat dist/manifest.webmanifest; exit 1; }
+          grep -q 'icon-512.png' dist/manifest.webmanifest
+          test -f dist/icon-512.png && test -f dist/apple-touch-icon.png
+          echo "::notice title=PWA build::OK ($(du -sk dist | cut -f1) KB)"
+      - uses: actions/configure-pages@v5
+        if: github.ref == 'refs/heads/main'
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

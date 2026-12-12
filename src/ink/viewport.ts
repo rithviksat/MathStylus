@@ -1,0 +1,840 @@
+import { newId } from "../core/ids";
+import { computeVerticalLayout, currentPageIndex, visibleRange, type PageDescriptor, type PageFrame, type VerticalLayout } from "../notebook/verticalLayout";
+import { clampCamera, pinch, screenToWorld, zoomAt, type Camera } from "./camera";
+import {
+  erasePartOfStroke, fractionInside, rotateScaleAbout, strokeBounds, sweepHitsStroke, transformStroke, unionBounds, type Affine
+} from "./geometry";
+import { addStrokes, removeStrokes, replaceStrokes } from "./history";
+import { outlinePolygon, polygonToPath } from "./render";
+import type { InkStore } from "./store";
+import { useTool, type ToolState } from "./toolState";
+import type { Bounds, Stroke } from "./types";
+
+export interface SelectionInfo { x: number; y: number; w: number; h: number; count: number }
+
+export interface ViewportCallbacks {
+  onVisible(layout: VerticalLayout, range: [number, number]): void;
+  onCurrentPage(id: string): void;
+  onSelection(info: SelectionInfo | null): void;
+  onSettled(zoom: number): void;
+  onInkActivity?(): void;
+}
+
+export interface ViewportOptions {
+  host: HTMLElement;
+  world: HTMLElement;
+  overlay: HTMLCanvasElement;
+  store: InkStore;
+  getTool: () => ToolState;
+  /** Finger draws instead of navigating (two fingers always navigate). */
+  getFingerDraws: () => boolean;
+  callbacks: ViewportCallbacks;
+}
+
+interface LiveStroke { frame: PageFrame; pts: number[]; tool: "pen" | "pencil" | "highlighter"; color: string; width: number; opacity: number }
+interface Selection { pageId: string; ids: string[]; originals: Stroke[]; bounds: Bounds }
+type Drag =
+  | { kind: "move"; startX: number; startY: number }
+  | { kind: "scale"; anchorX: number; anchorY: number; startDist: number }
+  | { kind: "rotate"; cx: number; cy: number; startAngle: number };
+
+const PALM_TIMEOUT_MS = 450;
+const HANDLE = 9; // screen px radius for handle hit-testing
+let clipboard: Stroke[] = [];
+
+export class NotebookViewport {
+  cam: Camera = { zoom: 1, tx: 0, ty: 0 };
+  layout: VerticalLayout = { frames: [], contentWidth: 0, contentHeight: 0 };
+
+  private o: ViewportOptions;
+  private pages: PageDescriptor[] = [];
+  private viewW = 0;
+  private viewH = 0;
+  private dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  private range: [number, number] = [-1, -1];
+  private currentId: string | null = null;
+  private raf = 0;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  private anim = 0;
+  private destroyed = false;
+
+  // pointers
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinchStart: { cam: Camera; mid: { x: number; y: number }; dist: number } | null = null;
+  private panLast: { x: number; y: number; t: number } | null = null;
+  private velocity = { x: 0, y: 0 };
+  private inertia = 0;
+  private lastPenTime = -1e9;
+  private penDown = false;
+  private activeInk: number | null = null;
+  private lastTap: { t: number; x: number; y: number } | null = null;
+  private tapCandidate: { x: number; y: number; t: number; moved: boolean } | null = null;
+
+  // tool state
+  private live: LiveStroke | null = null;
+  private eraserAt: { x: number; y: number } | null = null;
+  private eraserLast: { frame: PageFrame; x: number; y: number } | null = null;
+  private lassoPts: number[] | null = null; // screen px
+  private lassoFrame: PageFrame | null = null;
+  private selection: Selection | null = null;
+  private drag: Drag | null = null;
+  private laser: { x: number; y: number; t: number; brk: boolean }[] = [];
+  private laserDown = false;
+
+  constructor(options: ViewportOptions) {
+    this.o = options;
+    const h = options.host;
+    h.addEventListener("pointerdown", this.onDown);
+    h.addEventListener("pointermove", this.onMove);
+    h.addEventListener("pointerup", this.onUp);
+    h.addEventListener("pointercancel", this.onCancel);
+    h.addEventListener("wheel", this.onWheel, { passive: false });
+    h.addEventListener("contextmenu", this.prevent);
+    document.addEventListener("gesturestart", this.prevent as EventListener);
+    document.addEventListener("gesturechange", this.prevent as EventListener);
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    const h = this.o.host;
+    h.removeEventListener("pointerdown", this.onDown);
+    h.removeEventListener("pointermove", this.onMove);
+    h.removeEventListener("pointerup", this.onUp);
+    h.removeEventListener("pointercancel", this.onCancel);
+    h.removeEventListener("wheel", this.onWheel);
+    h.removeEventListener("contextmenu", this.prevent);
+    document.removeEventListener("gesturestart", this.prevent as EventListener);
+    document.removeEventListener("gesturechange", this.prevent as EventListener);
+    cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.anim);
+    cancelAnimationFrame(this.inertia);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+  }
+
+  private prevent = (e: Event) => e.preventDefault();
+
+  // ───────────────────────── layout / camera ─────────────────────────
+
+  setViewSize(w: number, h: number): void {
+    if (w === this.viewW && h === this.viewH) return;
+    const anchor = this.anchor();
+    this.viewW = w; this.viewH = h;
+    const o = this.o.overlay;
+    o.width = Math.round(w * this.dpr); o.height = Math.round(h * this.dpr);
+    this.relayout(anchor);
+  }
+
+  setPages(pages: PageDescriptor[]): void {
+    const anchor = this.anchor();
+    this.pages = pages;
+    this.relayout(anchor);
+  }
+
+  /** Remember which page is at the top of the screen so layout changes don't make the view jump. */
+  private anchor(): { id: string; offset: number } | null {
+    const f = this.layout.frames.find((fr) => fr.maxY * this.cam.zoom + this.cam.ty > 0) ?? this.layout.frames[0];
+    return f ? { id: f.id, offset: f.y * this.cam.zoom + this.cam.ty } : null;
+  }
+
+  private relayout(anchor: { id: string; offset: number } | null): void {
+    if (this.viewW === 0) return;
+    this.layout = computeVerticalLayout(this.pages, this.viewW);
+    const w = this.o.world;
+    w.style.width = `${this.layout.contentWidth}px`;
+    w.style.height = `${this.layout.contentHeight}px`;
+    if (anchor) {
+      const f = this.layout.frames.find((fr) => fr.id === anchor.id);
+      if (f) this.cam = { ...this.cam, ty: anchor.offset - f.y * this.cam.zoom };
+    }
+    this.range = [-1, -1];
+    this.applyCamera();
+  }
+
+  private clamp(c: Camera): Camera {
+    return clampCamera(c, this.viewW, this.viewH, this.layout.contentWidth, this.layout.contentHeight, 0);
+  }
+
+  private applyCamera(): void {
+    this.cam = this.clamp(this.cam);
+    const { zoom, tx, ty } = this.cam;
+    this.o.world.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
+    if (!this.raf) this.raf = requestAnimationFrame(this.frame);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.o.callbacks.onSettled(this.cam.zoom), 160);
+  }
+
+  private frame = () => {
+    this.raf = 0;
+    if (this.destroyed) return;
+    this.updateVisible();
+    this.drawOverlay();
+    if (this.laser.length > 0) this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private requestFrame(): void {
+    if (!this.raf) this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private updateVisible(): void {
+    const f = this.layout.frames;
+    const z = this.cam.zoom;
+    const minY = -this.cam.ty / z, maxY = (this.viewH - this.cam.ty) / z;
+    const r = visibleRange(f, minY, maxY, (this.viewH / z) * 0.8);
+    if (r[0] !== this.range[0] || r[1] !== this.range[1]) {
+      this.range = r;
+      this.o.callbacks.onVisible(this.layout, r);
+    }
+    const idx = currentPageIndex(f, (this.viewH * 0.4 - this.cam.ty) / z);
+    const id = idx === null ? null : (f[idx]?.id ?? null);
+    if (id && id !== this.currentId) {
+      this.currentId = id;
+      this.o.callbacks.onCurrentPage(id);
+    }
+    if (this.selection) this.emitSelection();
+  }
+
+  /** Scroll so the page's top edge is near the top of the screen. */
+  scrollToPage(id: string, animate = true): void {
+    const f = this.layout.frames.find((fr) => fr.id === id);
+    if (!f) return;
+    this.currentId = id;
+    this.animateTo(this.clamp({ ...this.cam, ty: 12 - f.y * this.cam.zoom }), animate ? 280 : 0);
+  }
+
+  resetZoom(): void {
+    const mid = { x: this.viewW / 2, y: this.viewH / 2 };
+    this.animateTo(this.clamp(zoomAt(this.cam, mid.x, mid.y, 1)), 240);
+  }
+
+  private animateTo(target: Camera, ms: number): void {
+    cancelAnimationFrame(this.anim);
+    cancelAnimationFrame(this.inertia);
+    if (ms <= 0) { this.cam = target; this.applyCamera(); return; }
+    const from = { ...this.cam };
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / ms);
+      const e = 1 - Math.pow(1 - k, 3);
+      this.cam = { zoom: from.zoom + (target.zoom - from.zoom) * e, tx: from.tx + (target.tx - from.tx) * e, ty: from.ty + (target.ty - from.ty) * e };
+      this.applyCamera();
+      if (k < 1 && !this.destroyed) this.anim = requestAnimationFrame(step);
+    };
+    this.anim = requestAnimationFrame(step);
+  }
+
+  // ───────────────────────── helpers ─────────────────────────
+
+  private local(e: PointerEvent | WheelEvent): { x: number; y: number } {
+    const r = this.o.host.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private frameAtScreen(sx: number, sy: number): PageFrame | null {
+    const w = screenToWorld(this.cam, sx, sy);
+    return this.layout.frames.find((f) => w.y >= f.y && w.y <= f.maxY) ?? null;
+  }
+
+  private toPage(frame: PageFrame, sx: number, sy: number): { x: number; y: number } {
+    const w = screenToWorld(this.cam, sx, sy);
+    return { x: (w.x - frame.x) / frame.scale, y: (w.y - frame.y) / frame.scale };
+  }
+
+  private toScreen(frame: PageFrame, px: number, py: number): { x: number; y: number } {
+    return { x: (frame.x + px * frame.scale) * this.cam.zoom + this.cam.tx, y: (frame.y + py * frame.scale) * this.cam.zoom + this.cam.ty };
+  }
+
+  private frameById(id: string): PageFrame | undefined {
+    return this.layout.frames.find((f) => f.id === id);
+  }
+
+  private isInkPointer(e: PointerEvent): boolean {
+    if (e.pointerType === "pen" || e.pointerType === "mouse") return true;
+    return e.pointerType === "touch" && this.o.getFingerDraws() && this.touches.size <= 1 && !this.pinchStart;
+  }
+
+  // ───────────────────────── pointer events ─────────────────────────
+
+  private onDown = (e: PointerEvent) => {
+    e.preventDefault();
+    const p = this.local(e);
+    const now = performance.now();
+    if (e.pointerType === "pen") { this.penDown = true; this.lastPenTime = now; this.cancelTouchGestures(); }
+
+    if (e.pointerType === "touch") {
+      // Palm rejection: ignore touches while / right after the pencil is in use, and very large contacts.
+      if (this.penDown || now - this.lastPenTime < PALM_TIMEOUT_MS || e.width > 40 || e.height > 40) return;
+      if (this.activeInk !== null && !this.o.getFingerDraws()) return;
+    }
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    try { this.o.host.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    cancelAnimationFrame(this.inertia);
+    cancelAnimationFrame(this.anim);
+
+    if (e.pointerType === "touch") {
+      this.touches.set(e.pointerId, p);
+      if (this.touches.size >= 2) {
+        this.abortInk();
+        this.startPinch();
+        return;
+      }
+    }
+
+    if (this.isInkPointer(e) && this.activeInk === null) {
+      this.activeInk = e.pointerId;
+      this.beginTool(e, p);
+      return;
+    }
+    if (e.pointerType === "touch") {
+      this.panLast = { ...p, t: now };
+      this.velocity = { x: 0, y: 0 };
+      this.tapCandidate = { x: p.x, y: p.y, t: now, moved: false };
+    }
+  };
+
+  private onMove = (e: PointerEvent) => {
+    const p = this.local(e);
+    if (e.pointerType === "pen") this.lastPenTime = performance.now();
+
+    if (this.activeInk === e.pointerId) {
+      e.preventDefault();
+      const events = e.getCoalescedEvents?.() ?? [];
+      const list = events.length > 0 ? events : [e];
+      for (const ce of list) this.moveTool(ce, this.local(ce));
+      this.requestFrame();
+      return;
+    }
+    if (e.pointerType === "mouse" && this.o.getTool().tool === "eraser") {
+      this.eraserAt = p; this.requestFrame();
+    }
+    if (e.pointerType !== "touch" || !this.touches.has(e.pointerId)) return;
+    e.preventDefault();
+    this.touches.set(e.pointerId, p);
+    if (this.touches.size >= 2 && this.pinchStart) {
+      const [a, b] = [...this.touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.cam = pinch(this.pinchStart.cam, this.pinchStart.mid, this.pinchStart.dist, mid, dist);
+      this.applyCamera();
+      return;
+    }
+    if (this.panLast) {
+      const now = performance.now();
+      const dx = p.x - this.panLast.x, dy = p.y - this.panLast.y;
+      const dt = Math.max(1, now - this.panLast.t);
+      this.velocity = { x: dx / dt, y: dy / dt };
+      this.panLast = { ...p, t: now };
+      if (this.tapCandidate && Math.hypot(p.x - this.tapCandidate.x, p.y - this.tapCandidate.y) > 8) this.tapCandidate.moved = true;
+      this.cam = { ...this.cam, tx: this.cam.tx + dx, ty: this.cam.ty + dy };
+      this.applyCamera();
+    }
+  };
+
+  private onUp = (e: PointerEvent) => {
+    if (e.pointerType === "pen") { this.penDown = false; this.lastPenTime = performance.now(); }
+    try { this.o.host.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (this.activeInk === e.pointerId) {
+      this.touches.delete(e.pointerId);
+      this.endTool(e, this.local(e));
+      this.activeInk = null;
+      this.requestFrame();
+      return;
+    }
+    if (e.pointerType === "touch" && this.touches.has(e.pointerId)) {
+      const p = this.local(e);
+      this.touches.delete(e.pointerId);
+      if (this.pinchStart) {
+        if (this.touches.size < 2) { this.pinchStart = null; this.panLast = null; }
+        if (this.touches.size === 1) { const [rest] = [...this.touches.values()]; if (rest) this.panLast = { ...rest, t: performance.now() }; }
+        return;
+      }
+      const tc = this.tapCandidate;
+      if (tc && !tc.moved && performance.now() - tc.t < 300) this.handleTap(p);
+      else this.startInertia();
+      this.panLast = null; this.tapCandidate = null;
+    }
+  };
+
+  private onCancel = (e: PointerEvent) => {
+    if (e.pointerType === "pen") this.penDown = false;
+    if (this.activeInk === e.pointerId) { this.abortInk(); }
+    this.touches.delete(e.pointerId);
+    if (this.touches.size < 2) this.pinchStart = null;
+    this.panLast = null;
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const p = this.local(e);
+    if (e.ctrlKey || e.metaKey) {
+      this.cam = zoomAt(this.cam, p.x, p.y, this.cam.zoom * Math.exp(-e.deltaY * 0.01));
+    } else {
+      this.cam = { ...this.cam, tx: this.cam.tx - e.deltaX, ty: this.cam.ty - e.deltaY };
+    }
+    this.applyCamera();
+  };
+
+  private cancelTouchGestures(): void {
+    this.touches.clear(); this.pinchStart = null; this.panLast = null; this.tapCandidate = null;
+    cancelAnimationFrame(this.inertia);
+  }
+
+  private startPinch(): void {
+    const [a, b] = [...this.touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    this.pinchStart = { cam: { ...this.cam }, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) };
+    this.panLast = null; this.tapCandidate = null;
+  }
+
+  private handleTap(p: { x: number; y: number }): void {
+    const now = performance.now();
+    const last = this.lastTap;
+    if (last && now - last.t < 320 && Math.hypot(p.x - last.x, p.y - last.y) < 30) {
+      this.lastTap = null;
+      const target = this.cam.zoom > 1.15 ? 1 : 2.2;
+      this.animateTo(this.clamp(zoomAt(this.cam, p.x, p.y, target)), 240);
+    } else {
+      this.lastTap = { t: now, x: p.x, y: p.y };
+    }
+  }
+
+  private startInertia(): void {
+    let { x: vx, y: vy } = this.velocity;
+    if (Math.hypot(vx, vy) < 0.15) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = now - last; last = now;
+      this.cam = { ...this.cam, tx: this.cam.tx + vx * dt, ty: this.cam.ty + vy * dt };
+      const decay = Math.pow(0.94, dt / 16);
+      vx *= decay; vy *= decay;
+      this.applyCamera();
+      if (Math.hypot(vx, vy) > 0.03 && !this.destroyed) this.inertia = requestAnimationFrame(step);
+    };
+    this.inertia = requestAnimationFrame(step);
+  }
+
+  // ───────────────────────── tools ─────────────────────────
+
+  private beginTool(e: PointerEvent, p: { x: number; y: number }): void {
+    const t = this.o.getTool();
+    this.o.callbacks.onInkActivity?.();
+    switch (t.tool) {
+      case "hand":
+        this.panLast = { ...p, t: performance.now() };
+        this.velocity = { x: 0, y: 0 };
+        break;
+      case "laser":
+        this.laserDown = true;
+        this.laser.push({ x: p.x, y: p.y, t: performance.now(), brk: true });
+        break;
+      case "eraser":
+        this.o.store.beginGroup();
+        this.eraserAt = p;
+        this.eraserLast = null;
+        this.eraseAt(p, null);
+        break;
+      case "lasso":
+        this.beginLasso(p);
+        break;
+      default: {
+        const frame = this.frameAtScreen(p.x, p.y);
+        if (!frame) { this.activeInk = null; return; }
+        const s = t[t.tool];
+        this.live = { frame, pts: [], tool: t.tool, color: s.color, width: s.width, opacity: s.opacity };
+        void this.o.store.ensureLoaded(frame.id);
+        this.addPoint(e, p);
+      }
+    }
+    this.requestFrame();
+  }
+
+  private moveTool(e: PointerEvent, p: { x: number; y: number }): void {
+    const t = this.o.getTool().tool;
+    if (t === "hand" && this.panLast) {
+      this.cam = { ...this.cam, tx: this.cam.tx + (p.x - this.panLast.x), ty: this.cam.ty + (p.y - this.panLast.y) };
+      this.panLast = { ...p, t: performance.now() };
+      this.applyCamera();
+    } else if (t === "laser") {
+      if (this.laserDown) this.laser.push({ x: p.x, y: p.y, t: performance.now(), brk: false });
+    } else if (t === "eraser") {
+      this.eraseAt(p, this.eraserAt);
+      this.eraserAt = p;
+    } else if (t === "lasso") {
+      this.moveLasso(p);
+    } else if (this.live) {
+      this.addPoint(e, p);
+    }
+  }
+
+  private endTool(_e: PointerEvent, p: { x: number; y: number }): void {
+    const t = this.o.getTool().tool;
+    if (t === "hand") { this.panLast = null; return; }
+    if (t === "laser") { this.laserDown = false; return; }
+    if (t === "eraser") { this.o.store.endGroup(); this.eraserLast = null; this.eraserAt = null; return; }
+    if (t === "lasso") { this.endLasso(p); return; }
+    this.finishStroke();
+  }
+
+  private abortInk(): void {
+    if (this.activeInk === null) return;
+    const t = this.o.getTool().tool;
+    if (t === "eraser") this.o.store.endGroup();
+    if (t === "lasso" && this.drag) this.o.store.endGroup();
+    this.live = null; this.lassoPts = null; this.drag = null; this.laserDown = false; this.eraserAt = null;
+    this.activeInk = null;
+    this.requestFrame();
+  }
+
+  // pen / pencil / highlighter ------------------------------------------------
+
+  private addPoint(e: PointerEvent, p: { x: number; y: number }): void {
+    const live = this.live;
+    if (!live) return;
+    const pt = this.toPage(live.frame, p.x, p.y);
+    const n = live.pts.length;
+    if (n >= 3 && Math.hypot(pt.x - live.pts[n - 3]!, pt.y - live.pts[n - 2]!) < 0.12) return;
+    const pressure = e.pointerType === "pen" ? (e.pressure > 0 ? e.pressure : 0.5) : 0.5;
+    live.pts.push(pt.x, pt.y, Math.round(pressure * 100) / 100);
+  }
+
+  private finishStroke(): void {
+    const live = this.live;
+    this.live = null;
+    if (!live || live.pts.length < 3) return;
+    const stroke: Stroke = {
+      id: newId(), tool: live.tool, color: live.color, width: live.width, opacity: live.opacity,
+      pts: live.pts.map((n, i) => (i % 3 === 2 ? Math.round(n * 100) / 100 : Math.round(n * 10) / 10))
+    };
+    if (stroke.pts.length === 3) stroke.pts.push(stroke.pts[0]! + 0.01, stroke.pts[1]!, stroke.pts[2]!); // tap = dot
+    const store = this.o.store;
+    store.commit([addStrokes(live.frame.id, store.strokes(live.frame.id), [stroke])]);
+    useRecent(live.color);
+  }
+
+  // eraser ---------------------------------------------------------------------
+
+  private eraseAt(p: { x: number; y: number }, prev: { x: number; y: number } | null): void {
+    const frame = this.frameAtScreen(p.x, p.y);
+    if (!frame) { this.eraserLast = null; return; }
+    const t = this.o.getTool();
+    const cur = this.toPage(frame, p.x, p.y);
+    let from = cur;
+    if (this.eraserLast && this.eraserLast.frame.id === frame.id) from = { x: this.eraserLast.x, y: this.eraserLast.y };
+    else if (prev) { const pp = this.frameAtScreen(prev.x, prev.y); if (pp && pp.id === frame.id) from = this.toPage(frame, prev.x, prev.y); }
+    this.eraserLast = { frame, x: cur.x, y: cur.y };
+    const store = this.o.store;
+    const strokes = store.strokes(frame.id);
+    if (strokes.length === 0) return;
+    const radius = t.eraserSize;
+    if (t.eraserMode === "stroke") {
+      const ids = new Set<string>();
+      for (const s of strokes) if (sweepHitsStroke(s, from.x, from.y, cur.x, cur.y, radius)) ids.add(s.id);
+      if (ids.size > 0) store.commit([removeStrokes(frame.id, strokes, ids)]);
+    } else {
+      const reps = new Map<string, Stroke[]>();
+      for (const s of strokes) {
+        if (!sweepHitsStroke(s, from.x, from.y, cur.x, cur.y, radius)) continue;
+        const parts = erasePartOfStroke(s, from.x, from.y, cur.x, cur.y, radius);
+        if (parts) reps.set(s.id, parts);
+      }
+      if (reps.size > 0) store.commit([replaceStrokes(frame.id, strokes, reps)]);
+    }
+  }
+
+  // lasso ----------------------------------------------------------------------
+
+  private beginLasso(p: { x: number; y: number }): void {
+    if (this.selection) {
+      const hit = this.hitSelection(p);
+      if (hit) {
+        this.drag = hit;
+        this.o.store.beginGroup();
+        return;
+      }
+      this.clearSelection();
+    }
+    this.lassoFrame = this.frameAtScreen(p.x, p.y);
+    this.lassoPts = [p.x, p.y];
+  }
+
+  private moveLasso(p: { x: number; y: number }): void {
+    if (this.drag && this.selection) { this.applyDrag(p); return; }
+    if (this.lassoPts) this.lassoPts.push(p.x, p.y);
+  }
+
+  private endLasso(p: { x: number; y: number }): void {
+    if (this.drag) {
+      this.applyDrag(p);
+      this.drag = null;
+      this.o.store.endGroup();
+      this.refreshSelectionBounds();
+      return;
+    }
+    const pts = this.lassoPts;
+    const frame = this.lassoFrame;
+    this.lassoPts = null; this.lassoFrame = null;
+    if (!pts || pts.length < 8 || !frame) { this.clearSelection(); return; }
+    // polygon in page units
+    const poly: number[] = [];
+    for (let i = 0; i < pts.length; i += 2) { const q = this.toPage(frame, pts[i]!, pts[i + 1]!); poly.push(q.x, q.y); }
+    const chosen = this.o.store.strokes(frame.id).filter((s) => fractionInside(s, poly) >= 0.5);
+    if (chosen.length === 0) { this.clearSelection(); return; }
+    this.setSelection(frame.id, chosen);
+  }
+
+  private setSelection(pageId: string, strokes: Stroke[]): void {
+    const b = unionBounds(strokes.map(strokeBounds))!;
+    this.selection = { pageId, ids: strokes.map((s) => s.id), originals: strokes, bounds: b };
+    this.emitSelection();
+  }
+
+  private refreshSelectionBounds(): void {
+    const sel = this.selection;
+    if (!sel) return;
+    const ids = new Set(sel.ids);
+    const now = this.o.store.strokes(sel.pageId).filter((s) => ids.has(s.id));
+    if (now.length === 0) { this.clearSelection(); return; }
+    this.setSelection(sel.pageId, now);
+  }
+
+  clearSelection(): void {
+    this.selection = null; this.drag = null;
+    this.o.callbacks.onSelection(null);
+    this.requestFrame();
+  }
+
+  private selectionCorners(): { frame: PageFrame; pts: { x: number; y: number }[]; rot: { x: number; y: number }; center: { x: number; y: number } } | null {
+    const sel = this.selection;
+    if (!sel) return null;
+    const frame = this.frameById(sel.pageId);
+    if (!frame) return null;
+    const b = sel.bounds;
+    const pts = [this.toScreen(frame, b.minX, b.minY), this.toScreen(frame, b.maxX, b.minY), this.toScreen(frame, b.maxX, b.maxY), this.toScreen(frame, b.minX, b.maxY)] as { x: number; y: number }[];
+    const top = { x: (pts[0]!.x + pts[1]!.x) / 2, y: pts[0]!.y };
+    return { frame, pts, rot: { x: top.x, y: top.y - 34 }, center: { x: (pts[0]!.x + pts[2]!.x) / 2, y: (pts[0]!.y + pts[2]!.y) / 2 } };
+  }
+
+  private hitSelection(p: { x: number; y: number }): Drag | null {
+    const c = this.selectionCorners();
+    const sel = this.selection;
+    if (!c || !sel) return null;
+    const near = (a: { x: number; y: number }, r: number) => Math.hypot(a.x - p.x, a.y - p.y) <= r;
+    const reach = HANDLE + 14;
+    if (near(c.rot, reach)) {
+      const pc = this.toPage(c.frame, c.center.x, c.center.y);
+      const pp = this.toPage(c.frame, p.x, p.y);
+      return { kind: "rotate", cx: pc.x, cy: pc.y, startAngle: Math.atan2(pp.y - pc.y, pp.x - pc.x) };
+    }
+    for (let i = 0; i < 4; i++) {
+      if (near(c.pts[i]!, reach)) {
+        const opp = c.pts[(i + 2) % 4]!;
+        const po = this.toPage(c.frame, opp.x, opp.y);
+        const pp = this.toPage(c.frame, p.x, p.y);
+        return { kind: "scale", anchorX: po.x, anchorY: po.y, startDist: Math.max(1, Math.hypot(pp.x - po.x, pp.y - po.y)) };
+      }
+    }
+    const xs = c.pts.map((q) => q.x), ys = c.pts.map((q) => q.y);
+    if (p.x >= Math.min(...xs) && p.x <= Math.max(...xs) && p.y >= Math.min(...ys) && p.y <= Math.max(...ys)) {
+      const pp = this.toPage(c.frame, p.x, p.y);
+      return { kind: "move", startX: pp.x, startY: pp.y };
+    }
+    return null;
+  }
+
+  private applyDrag(p: { x: number; y: number }): void {
+    const sel = this.selection, drag = this.drag;
+    if (!sel || !drag) return;
+    const frame = this.frameById(sel.pageId);
+    if (!frame) return;
+    const pp = this.toPage(frame, p.x, p.y);
+    let m: Affine;
+    if (drag.kind === "move") m = { a: 1, b: 0, c: 0, d: 1, e: pp.x - drag.startX, f: pp.y - drag.startY };
+    else if (drag.kind === "scale") {
+      const k = Math.max(0.1, Math.hypot(pp.x - drag.anchorX, pp.y - drag.anchorY) / drag.startDist);
+      m = rotateScaleAbout(drag.anchorX, drag.anchorY, 0, k);
+    } else {
+      m = rotateScaleAbout(drag.cx, drag.cy, Math.atan2(pp.y - drag.cy, pp.x - drag.cx) - drag.startAngle, 1);
+    }
+    const store = this.o.store;
+    const current = store.strokes(sel.pageId);
+    const reps = new Map<string, Stroke[]>();
+    for (const o of sel.originals) reps.set(o.id, [transformStroke(o, m, drag.kind === "scale" ? Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 1)]);
+    store.commit([replaceStrokes(sel.pageId, current, reps)]);
+    // keep the box following the transformed content
+    const ids = new Set(sel.ids);
+    sel.bounds = unionBounds(store.strokes(sel.pageId).filter((s) => ids.has(s.id)).map(strokeBounds)) ?? sel.bounds;
+    this.emitSelection();
+  }
+
+  private emitSelection(): void {
+    const c = this.selectionCorners();
+    const sel = this.selection;
+    if (!c || !sel) { this.o.callbacks.onSelection(null); return; }
+    const xs = c.pts.map((q) => q.x), ys = c.pts.map((q) => q.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    this.o.callbacks.onSelection({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, count: sel.ids.length });
+  }
+
+  private selectedStrokes(): Stroke[] {
+    const sel = this.selection;
+    if (!sel) return [];
+    const ids = new Set(sel.ids);
+    return this.o.store.strokes(sel.pageId).filter((s) => ids.has(s.id));
+  }
+
+  deleteSelection(): void {
+    const sel = this.selection;
+    if (!sel) return;
+    const store = this.o.store;
+    store.commit([removeStrokes(sel.pageId, store.strokes(sel.pageId), new Set(sel.ids))]);
+    this.clearSelection();
+  }
+
+  copySelection(): void { clipboard = this.selectedStrokes().map((s) => ({ ...s, pts: s.pts.slice() })); }
+
+  cutSelection(): void { this.copySelection(); this.deleteSelection(); }
+
+  duplicateSelection(): void {
+    const sel = this.selection;
+    if (!sel) return;
+    const copies = this.selectedStrokes().map((s) => transformStroke({ ...s, id: newId() }, { a: 1, b: 0, c: 0, d: 1, e: 18, f: 18 }));
+    const store = this.o.store;
+    store.commit([addStrokes(sel.pageId, store.strokes(sel.pageId), copies)]);
+    this.setSelection(sel.pageId, copies);
+  }
+
+  /** Pastes the clipboard onto the page in the middle of the screen. */
+  pasteClipboard(): boolean {
+    if (clipboard.length === 0) return false;
+    const frame = this.frameAtScreen(this.viewW / 2, this.viewH / 2) ?? this.layout.frames.find((f) => f.id === this.currentId);
+    if (!frame) return false;
+    const b = unionBounds(clipboard.map(strokeBounds))!;
+    const center = this.toPage(frame, this.viewW / 2, this.viewH / 2);
+    const dx = center.x - (b.minX + b.maxX) / 2, dy = center.y - (b.minY + b.maxY) / 2;
+    const copies = clipboard.map((s) => transformStroke({ ...s, id: newId() }, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }));
+    const store = this.o.store;
+    void store.ensureLoaded(frame.id).then(() => {
+      store.commit([addStrokes(frame.id, store.strokes(frame.id), copies)]);
+      this.setSelection(frame.id, copies);
+    });
+    return true;
+  }
+
+  recolorSelection(color: string): void {
+    const sel = this.selection;
+    if (!sel) return;
+    const store = this.o.store;
+    const reps = new Map<string, Stroke[]>();
+    for (const s of this.selectedStrokes()) reps.set(s.id, [{ ...s, color }]);
+    store.commit([replaceStrokes(sel.pageId, store.strokes(sel.pageId), reps)]);
+    this.refreshSelectionBounds();
+  }
+
+  hasClipboard(): boolean { return clipboard.length > 0; }
+
+  // ───────────────────────── overlay drawing ─────────────────────────
+
+  private drawOverlay(): void {
+    const ctx = this.o.overlay.getContext("2d");
+    if (!ctx) return;
+    const { width, height } = this.o.overlay;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // live stroke
+    const live = this.live;
+    if (live && live.pts.length >= 3) {
+      const poly = outlinePolygon(live.tool, live.width, live.pts, false);
+      const f = live.frame, z = this.cam.zoom;
+      const sc = f.scale * z;
+      const path = polygonToPath(poly, 0, 0, 1);
+      ctx.save();
+      ctx.translate((f.x) * z + this.cam.tx, (f.y) * z + this.cam.ty);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = live.opacity;
+      ctx.fillStyle = live.color;
+      ctx.fill(path);
+      ctx.restore();
+    }
+
+    // lasso path
+    if (this.lassoPts && this.lassoPts.length >= 4) {
+      const pts = this.lassoPts;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0]!, pts[1]!);
+      for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i]!, pts[i + 1]!);
+      ctx.strokeStyle = "rgba(59,91,219,0.95)";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(59,91,219,0.08)";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // selection box + handles
+    const c = this.selectionCorners();
+    if (c) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(59,91,219,0.95)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      c.pts.forEach((q, i) => (i === 0 ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#fff";
+      for (const q of c.pts) { ctx.beginPath(); ctx.arc(q.x, q.y, HANDLE - 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      const top = { x: (c.pts[0]!.x + c.pts[1]!.x) / 2, y: c.pts[0]!.y };
+      ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(c.rot.x, c.rot.y); ctx.stroke();
+      ctx.beginPath(); ctx.arc(c.rot.x, c.rot.y, HANDLE - 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    // eraser cursor
+    if (this.eraserAt && this.o.getTool().tool === "eraser") {
+      const frame = this.frameAtScreen(this.eraserAt.x, this.eraserAt.y);
+      const r = this.o.getTool().eraserSize * (frame ? frame.scale : 1) * this.cam.zoom;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(this.eraserAt.x, this.eraserAt.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(120,120,128,0.18)";
+      ctx.strokeStyle = "rgba(60,60,67,0.6)";
+      ctx.lineWidth = 1;
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    // laser trail (fades out; never stored)
+    if (this.laser.length > 0) {
+      const t = this.o.getTool();
+      const now = performance.now();
+      const FADE = 900;
+      this.laser = this.laser.filter((s) => now - s.t < FADE);
+      ctx.save();
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (let i = 1; i < this.laser.length; i++) {
+        const b = this.laser[i]!, a = this.laser[i - 1]!;
+        if (b.brk) continue;
+        const alpha = Math.max(0, 1 - (now - b.t) / FADE);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = t.laserColor; ctx.globalAlpha = alpha * 0.25; ctx.lineWidth = t.laserSize * 2.8; ctx.stroke();
+        ctx.globalAlpha = alpha; ctx.lineWidth = t.laserSize; ctx.stroke();
+      }
+      const head = this.laser[this.laser.length - 1];
+      if (head) {
+        ctx.globalAlpha = Math.max(0, 1 - (now - head.t) / FADE);
+        ctx.fillStyle = t.laserColor;
+        ctx.beginPath(); ctx.arc(head.x, head.y, t.laserSize * 1.1, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+}
+
+function useRecent(color: string): void {
+  useTool.getState().addRecentColor(color);
+}

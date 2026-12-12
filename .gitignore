@@ -1,23 +1,26 @@
-# Xcode / SwiftPM generated
-*.xcodeproj
-xcuserdata/
-DerivedData/
-build/
-.build/
-.swiftpm/
-*.ipa
-*.log
-Payload/
-App/Info.plist
+# dependencies and build output
+node_modules/
+dist/
+dev-dist/
+*.tsbuildinfo
+coverage/
 
-# Never commit personal data or secrets
+# test output
+test-results/
+playwright-report/
+e2e/shots/
+*.log
+
+# never commit personal data or secrets
+.env
+.env.*
 *.key
 *.p12
-*.mobileprovision
-.env
+*.pem
 secrets*
 Backups/
-Notebooks-export/
-*.pdf
-*.notebook
+*.mathstylus-backup.json
+MathStylus-backup-*.json
+
 .DS_Store
+Thumbs.db
