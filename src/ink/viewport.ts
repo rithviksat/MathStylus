@@ -6,6 +6,7 @@ import {
 } from "./geometry";
 import { addStrokes, removeStrokes, replaceStrokes } from "./history";
 import { PalmFilter, type PalmMode } from "./palm";
+import { analyzeScribble, findScribbleTargets, type ScribbleSettings } from "./scribble";
 import { outlinePolygon, polygonToPath } from "./render";
 import type { InkStore } from "./store";
 import { useTool, type ToolState } from "./toolState";
@@ -19,6 +20,8 @@ export interface ViewportCallbacks {
   onSelection(info: SelectionInfo | null): void;
   onSettled(zoom: number): void;
   onInkActivity?(): void;
+  /** A scribble just erased `count` strokes (already one undo step). */
+  onScribbleErased?(count: number): void;
 }
 
 export interface ViewportOptions {
@@ -30,6 +33,7 @@ export interface ViewportOptions {
   /** Finger draws instead of navigating (two fingers always navigate). */
   getFingerDraws: () => boolean;
   getPalmMode: () => PalmMode;
+  getScribble: () => ScribbleSettings;
   /** Optional input diagnostics: what the device really reports, and why a touch was accepted or ignored. */
   onDebug?: (d: DebugEvent) => void;
   callbacks: ViewportCallbacks;
@@ -566,8 +570,27 @@ export class NotebookViewport {
     };
     if (stroke.pts.length === 3) stroke.pts.push(stroke.pts[0]! + 0.01, stroke.pts[1]!, stroke.pts[2]!); // tap = dot
     const store = this.o.store;
+    if (this.tryScribbleErase(live, store)) return;
     store.commit([addStrokes(live.frame.id, store.strokes(live.frame.id), [stroke])]);
     useRecent(live.color);
+  }
+
+  /**
+   * Scribble-to-Erase: if the stroke just drawn is a scribble AND it crosses existing ink, remove that ink
+   * (one undo step) instead of keeping the scribble. Uncertain or nothing underneath => returns false and the
+   * stroke is kept as ordinary ink.
+   */
+  private tryScribbleErase(live: LiveStroke, store: InkStore): boolean {
+    const sc = this.o.getScribble();
+    if (!sc.enabled || live.tool === "highlighter" || live.pts.length < 24) return false;
+    const analysis = analyzeScribble(live.pts, sc);
+    if (!analysis.isScribble) return false;
+    const strokes = store.strokes(live.frame.id);
+    const targets = findScribbleTargets(live.pts, strokes, sc, analysis.bounds);
+    if (targets.ids.size === 0) return false;
+    store.commit([removeStrokes(live.frame.id, strokes, targets.ids)]);
+    this.o.callbacks.onScribbleErased?.(targets.ids.size);
+    return true;
   }
 
   // eraser ---------------------------------------------------------------------

@@ -67,11 +67,13 @@ export function NotebookScreen({ id }: { id: string }) {
       getTool: () => useTool.getState(),
       getFingerDraws: () => useSettings.getState().fingerDraws,
       getPalmMode: () => useSettings.getState().palmRejection,
+      getScribble: () => useSettings.getState().scribble,
       onDebug: (d) => { if (useSettings.getState().showDiagnostics) setDbg((prev) => [d, ...prev].slice(0, 12)); },
       callbacks: {
         onVisible: (layout, range) => setMounted({ frames: layout.frames, range }),
         onCurrentPage: (pid) => { setCurrentId(pid); try { localStorage.setItem(POS_KEY(id), pid); } catch { /* private mode */ } },
         onSelection: (info) => { setSel(info); if (!info) setColorOpen(false); },
+        onScribbleErased: (count) => useUI.getState().showToast(`Erased ${count} stroke${count === 1 ? "" : "s"}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
         onSettled: (zoom) => setQuality(zoom < 1.3 ? 1 : zoom < 2.2 ? 2 : zoom < 3.2 ? 3 : 4)
       }
     });

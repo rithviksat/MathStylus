@@ -4,6 +4,7 @@ import { exportBackup, parseBackup, restoreBackup, saveBlob } from "../db/backup
 import { requestPersistentStorage } from "../db/db";
 import { SORT_LABELS, type SortOption } from "../core/sorting";
 import { PALM_LABELS, type PalmMode } from "../ink/palm";
+import { SCRIBBLE_MODE_LABELS, type ScribbleMode } from "../ink/scribble";
 import { TEMPLATE_KINDS, TEMPLATE_LABELS, type TemplateKind } from "../notebook/templates";
 import { useUI } from "../ui/ui";
 import { Icon } from "../ui/Icon";
@@ -84,6 +85,28 @@ export function SettingsScreen() {
           </Row>
           <Row label="Show input diagnostics" hint="Troubleshooting: shows what the iPad reports for each touch and Pencil event while you use a notebook.">
             <label className="switch"><input type="checkbox" checked={s.showDiagnostics} onChange={(e) => s.set({ showDiagnostics: e.target.checked })} /><span /></label>
+          </Row>
+        </Group>
+
+        <Group title="Scribble to Erase">
+          <Row label="Scribble to erase" hint="Scribble back and forth over handwriting with the Pencil to erase it. If nothing is under the scribble, it stays as ink. Every erase can be undone.">
+            <label className="switch"><input type="checkbox" role="switch" aria-label="Enable scribble to erase" checked={s.scribble.enabled} onChange={(e) => s.setScribble({ enabled: e.target.checked })} /><span /></label>
+          </Row>
+          <Row label="What it erases" hint="Smart erases a whole word or drawing when you scribble over most of it, and only the strokes you cross when you scribble over a part.">
+            <select aria-label="Scribble erase mode" value={s.scribble.mode} onChange={(e) => s.setScribble({ mode: e.target.value as ScribbleMode })}>
+              {(Object.keys(SCRIBBLE_MODE_LABELS) as ScribbleMode[]).map((m) => <option key={m} value={m}>{SCRIBBLE_MODE_LABELS[m]}</option>)}
+            </select>
+          </Row>
+          <Row label="Group strokes automatically" hint="Off = always erase only the strokes your scribble crosses.">
+            <label className="switch"><input type="checkbox" role="switch" aria-label="Automatic word grouping" checked={s.scribble.autoGrouping} onChange={(e) => s.setScribble({ autoGrouping: e.target.checked })} /><span /></label>
+          </Row>
+          <Row label="Sensitivity" hint="Higher = a shorter scribble is enough. Lower = fewer accidental erases.">
+            <input type="range" min={0.5} max={1.5} step={0.1} value={s.scribble.sensitivity} aria-label="Scribble sensitivity" onChange={(e) => s.setScribble({ sensitivity: Number(e.target.value) })} />
+            <output>{s.scribble.sensitivity.toFixed(1)}</output>
+          </Row>
+          <Row label="Minimum scribble length" hint="Shorter movements are treated as ordinary writing.">
+            <input type="range" min={20} max={200} step={5} value={s.scribble.minMovement} aria-label="Minimum scribble length" onChange={(e) => s.setScribble({ minMovement: Number(e.target.value) })} />
+            <output>{s.scribble.minMovement}</output>
           </Row>
         </Group>
 

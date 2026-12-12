@@ -55,5 +55,11 @@ export function ConfirmDialog() {
 export function Toast() {
   const toast = useUI((s) => s.toast);
   if (!toast) return null;
-  return createPortal(<div className="toast" role="status">{toast.text}</div>, document.body);
+  return createPortal(
+    <div className="toast" role="status">
+      <span>{toast.text}</span>
+      {toast.action && <button className="toast-action" onClick={() => { const run = toast.action!.run; useUI.setState({ toast: null }); run(); }}>{toast.action.label}</button>}
+    </div>,
+    document.body
+  );
 }

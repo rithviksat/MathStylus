@@ -348,3 +348,13 @@ select { appearance: none; -webkit-appearance: none; height: 40px; padding: 0 34
 .hud strong { color: #fff; display: block; margin-bottom: 2px; }
 .hud-dim { opacity: .6; }
 .hud-bad { color: #ffb4b4; }
+
+/* ───────────── Scribble / toast action / spec toggles ───────────── */
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast-action { color: #8fb0ff; font-weight: 700; padding: 4px 6px; border-radius: 8px; }
+.toast-action:active { background: rgba(255, 255, 255, .14); }
+.spec-toggle { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 4px 2px; }
+.spec-toggle > span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.spec-toggle small { color: var(--muted); font-size: 12.5px; }
+.settings-control output { min-width: 34px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.settings-control input[type="range"] { width: 180px; accent-color: var(--accent); }

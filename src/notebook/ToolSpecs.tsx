@@ -1,3 +1,4 @@
+import { useSettings } from "../app/settings";
 import { HIGHLIGHT_COLORS, INK_COLORS, useTool } from "../ink/toolState";
 import { TOOL_META, toolTitle, useToolUi } from "../ink/toolUi";
 import type { InkTool } from "../ink/types";
@@ -33,6 +34,8 @@ export function ToolSpecs() {
   const isInk = t.tool === "pen" || t.tool === "pencil" || t.tool === "highlighter";
   const ink = isInk ? t[t.tool as InkTool] : null;
   const tool = t.tool as InkTool;
+  const scribble = useSettings((s) => s.scribble);
+  const setScribble = useSettings((s) => s.setScribble);
 
   return (
     <section className="tool-specs" role="dialog" aria-label={`${meta.name} options`}>
@@ -60,6 +63,12 @@ export function ToolSpecs() {
             <input type="range" min={0.15} max={1} step={0.05} value={ink.opacity} onChange={(e) => t.updateInk(tool, { opacity: Number(e.target.value) })} aria-label="Opacity" />
             <output>{Math.round(ink.opacity * 100)}%</output>
           </label>
+          {t.tool !== "highlighter" && (
+            <label className="spec-toggle">
+              <span><strong>Scribble to erase</strong><small>Scribble over writing to erase it. Settings has more options.</small></span>
+              <span className="switch"><input type="checkbox" role="switch" aria-label="Scribble to erase" checked={scribble.enabled} onChange={(e) => setScribble({ enabled: e.target.checked })} /><span /></span>
+            </label>
+          )}
           <div className="spec-row">
             <span className="spec-label">Presets</span>
             {t.favorites.map((f, i) => (

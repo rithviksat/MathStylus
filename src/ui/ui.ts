@@ -22,12 +22,12 @@ export interface ConfirmRequest {
 interface UIState {
   sheet: Sheet | null;
   confirm: ConfirmRequest | null;
-  toast: { id: number; text: string } | null;
+  toast: { id: number; text: string; action?: { label: string; run: () => void } } | null;
   openSheet: (s: Sheet) => void;
   closeSheet: () => void;
   ask: (c: ConfirmRequest) => void;
   dismissConfirm: () => void;
-  showToast: (text: string) => void;
+  showToast: (text: string, action?: { label: string; run: () => void }) => void;
 }
 
 let toastId = 0;
@@ -40,9 +40,9 @@ export const useUI = create<UIState>((set) => ({
   closeSheet: () => set({ sheet: null }),
   ask: (confirm) => set({ confirm }),
   dismissConfirm: () => set({ confirm: null }),
-  showToast: (text) => {
+  showToast: (text, action) => {
     const id = ++toastId;
-    set({ toast: { id, text } });
-    setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : s)), 2600);
+    set({ toast: { id, text, ...(action ? { action } : {}) } });
+    setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : s)), action ? 5000 : 2600);
   }
 }));
