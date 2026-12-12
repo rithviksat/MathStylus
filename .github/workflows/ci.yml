@@ -13,6 +13,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  FORCE_COLOR: "0"
+  NO_COLOR: "1"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -33,13 +37,19 @@ jobs:
       - name: Unit tests
         run: |
           npm test 2>&1 | tee unit.log
-          grep -E "Tests +[0-9]+ passed" unit.log | while read -r l; do echo "::notice title=Unit tests::$l"; done
+      - name: Unit test summary
+        if: always()
+        run: |
+          grep -E "Tests +[0-9]+ passed" unit.log | while read -r l; do echo "::notice title=Unit tests::$l"; done || true
       - name: Install browsers (Chromium + WebKit)
         run: npx playwright install --with-deps chromium webkit
       - name: Browser tests (Chromium + WebKit)
         run: |
           npx playwright test 2>&1 | tee e2e.log
-          grep -E "[0-9]+ passed" e2e.log | tail -1 | while read -r l; do echo "::notice title=Browser tests::$l"; done
+      - name: Browser test summary
+        if: always()
+        run: |
+          grep -E "[0-9]+ passed" e2e.log | tail -1 | while read -r l; do echo "::notice title=Browser tests::$l"; done || true
       - name: Surface failures
         if: failure()
         run: |
