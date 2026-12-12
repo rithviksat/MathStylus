@@ -9,7 +9,8 @@ Work order agreed with the user: **(1) Scribble + shapes/ruler/text/images (DONE
 - [x] Folders: create, rename, recolor/icon, nested, pin, move (cycle-safe), delete (cascade + warning)
 - [x] Notebooks: create, rename, cover color, pin, duplicate, move, delete · [x] cover photo (stored as bytes)
 - [~] Search (titles/pages), sort name/created/modified, recents, favorites, empty states
-- [x] Pages: add **blank** page (button below the page list, top-bar +, caret menu for template / copy-paper), duplicate (hold a page), rename, bookmark, move to another notebook, multi-select
+- [x] Pages: add a page with the **same paper as the page it follows** (button below the page list, top-bar +; caret menu: blank default paper / any paper type), duplicate (hold a page), rename, bookmark, move to another notebook, multi-select
+- [x] **Change Page Type…** (hold a page, or several selected): lined/grid/dotted/… keeping all writing; undo
 - [x] Page delete by stable ID with named confirmation; never deletes the last page; other pages and ink untouched
 - [~] Reorder pages (Move Up/Down works; drag-reorder not built)
 - [x] Templates (blank, lined, grid, dotted, Cornell, graph, math grid, worksheet), paper/grid color, spacing, size, margins · [x] changing paper keeps handwriting · [~] presets
@@ -18,6 +19,8 @@ Work order agreed with the user: **(1) Scribble + shapes/ruler/text/images (DONE
 
 ## Pencil, touch and tools
 - [x] Pen, pencil, highlighter with pressure-shaped strokes; colors, size, opacity, recent colors, presets
+- [x] **Stroke smoothing / stabilization** (0–100 %, Pen options + Settings) · [~] how it feels on the Pencil
+- [x] **Never loses a stroke**: lost lift-off / browser cancel / strokes started between pages are all recovered (committed)
 - [x] Equipping a tool shows its name; current-tool pill; **double-tap a tool for its specifications**
 - [x] Eraser: whole stroke · [~] part of stroke (geometry tested; UI path lightly tested)
 - [x] Lasso select + delete + undo · [~] move / resize / rotate, copy / cut / paste / duplicate / recolor
@@ -36,6 +39,7 @@ Work order agreed with the user: **(1) Scribble + shapes/ruler/text/images (DONE
 - [x] Erases only strokes actually crossed; whole word / line / expression / drawing only when most of it is covered
 - [x] Uncertain or nothing underneath → stays ordinary ink · [x] one-step Undo (button + toast)
 - [x] Settings: on/off, what it erases, auto grouping, sensitivity, minimum length · [~] tuning on real handwriting (iPad)
+- [x] Reliability round 2: resampled detection (fast/short/looping/diagonal scribbles), erases strokes crossed **or covered**, completes a word when most strokes go, explains misses (toast + diagnostics)
 
 ## Handwriting → text (area 3) — [ ] all
 Live and on-selection conversion, restore original, fonts/size/color/bold/italic/alignment, default font, editable text, math structure with correction UI.

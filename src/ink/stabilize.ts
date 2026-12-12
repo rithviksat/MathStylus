@@ -52,17 +52,17 @@ const MIN_DT = 0.004; // seconds; protects against identical/odd timestamps
 const FALLBACK_DT = 0.008;
 
 export class StrokeStabilizer {
-  private fx: OneEuro;
-  private fy: OneEuro;
   private params: ReturnType<typeof stabilizerParams>;
+  private prevRaw: { x: number; y: number } | null = null;
+  private speed = new LowPass();
+  private sx: number | null = null;
+  private sy: number | null = null;
   private lastT: number | null = null;
   private pSmooth: number | null = null;
   private lastOut: Point3 | null = null;
 
   constructor(readonly strength: number) {
     this.params = stabilizerParams(strength);
-    this.fx = new OneEuro(this.params.minCutoff, this.params.beta);
-    this.fy = new OneEuro(this.params.minCutoff, this.params.beta);
   }
 
   get enabled(): boolean { return this.strength > 0; }
@@ -76,7 +76,16 @@ export class StrokeStabilizer {
     this.lastT = s.t;
     const alphaP = 1 - Math.exp(-dt / this.params.pressureTau);
     this.pSmooth = this.pSmooth === null ? s.p : this.pSmooth + alphaP * (s.p - this.pSmooth);
-    this.lastOut = { x: this.fx.filter(s.x, dt), y: this.fy.filter(s.y, dt), p: this.pSmooth };
+
+    // ONE cutoff for both axes, driven by the pen's total speed. (Adapting x and y separately makes the smoothed
+    // line drift off the true path on diagonal strokes, because the two axes would lag by different amounts.)
+    const sp = this.prevRaw ? Math.hypot(s.x - this.prevRaw.x, s.y - this.prevRaw.y) / dt : 0;
+    this.prevRaw = { x: s.x, y: s.y };
+    const smoothSpeed = this.speed.filter(sp, alphaFor(1, dt));
+    const a = alphaFor(this.params.minCutoff + this.params.beta * smoothSpeed, dt);
+    this.sx = this.sx === null ? s.x : this.sx + a * (s.x - this.sx);
+    this.sy = this.sy === null ? s.y : this.sy + a * (s.y - this.sy);
+    this.lastOut = { x: this.sx, y: this.sy, p: this.pSmooth };
     return this.lastOut;
   }
 

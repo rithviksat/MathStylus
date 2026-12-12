@@ -40,6 +40,7 @@ export interface SidebarActions {
   select(id: string): void;
   rename(page: PageRow): void;
   duplicate(id: string): void;
+  changeType(ids: string[]): void;
   insertAfter(id: string): void;
   /** Adds a fresh blank page at the end of the notebook. */
   addAtEnd(): void;
@@ -109,8 +110,9 @@ function PageRowItem({ page, index, count, current, selecting, chosen, actions, 
           buttonRef={menuBtn}
           items={[
             { label: "Duplicate", icon: "duplicate", onSelect: () => actions.duplicate(page.id) },
+            { label: "Change Page Type…", icon: "paper", onSelect: () => actions.changeType([page.id]) },
             { label: "Rename", icon: "edit", onSelect: () => actions.rename(page) },
-            { label: "Insert Blank Page After", icon: "pageAdd", onSelect: () => actions.insertAfter(page.id) },
+            { label: "Insert Page After", icon: "pageAdd", onSelect: () => actions.insertAfter(page.id) },
             { label: page.isBookmarked ? "Remove Bookmark" : "Bookmark", icon: "bookmark", onSelect: () => actions.bookmark(page) },
             { label: "Paper Settings", icon: "paper", onSelect: () => actions.paper(page.id) },
             { label: "Move Up", icon: "chevronUp", disabled: index === 0, divider: true, onSelect: () => actions.move(page.id, "up") },
@@ -169,6 +171,7 @@ export function PagesSidebar({ pages, currentId, actions }: { pages: PageRow[]; 
         <div className="pages-bulk">
           <span>{ids.length} selected</span>
           <button className="icon-btn" disabled={ids.length === 0} aria-label="Duplicate selected pages" onClick={() => { ids.forEach((id) => actions.duplicate(id)); setChosen(new Set()); }}><Icon name="duplicate" size={20} /></button>
+          <button className="icon-btn" disabled={ids.length === 0} aria-label="Change page type of selected pages" onClick={() => actions.changeType(ids)}><Icon name="paper" size={20} /></button>
           <button className="icon-btn" disabled={ids.length === 0} aria-label="Move selected pages to another notebook" onClick={() => actions.moveToNotebook(ids)}><Icon name="folder" size={20} /></button>
           <button className="icon-btn danger" disabled={ids.length === 0} aria-label="Delete selected pages" onClick={() => actions.remove(ids)}><Icon name="trash" size={20} /></button>
         </div>

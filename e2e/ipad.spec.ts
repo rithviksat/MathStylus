@@ -208,17 +208,31 @@ test.describe("tool indication and specifications", () => {
 });
 
 test.describe("adding pages", () => {
-  test("adding a page gives a fresh blank page, never a copy of the current page's paper", async ({ page }) => {
-    await freshNotebook(page, "Blank pages");
+  test("adding a page gives the same paper as the page it follows, without its handwriting", async ({ page }) => {
+    await freshNotebook(page, "Same paper");
     await page.getByRole("button", { name: "Paper settings" }).click();
     await page.locator("#ptemplate").selectOption("graph");
     await page.getByRole("button", { name: "Close" }).click();
+    const b = (await page.locator(".page").first().boundingBox())!;
+    await page.mouse.move(b.x + 120, b.y + 160); await page.mouse.down(); await page.mouse.move(b.x + 260, b.y + 190, { steps: 6 }); await page.mouse.up();
     await page.getByRole("button", { name: "Add blank page at end" }).click();
     await expect.poll(async () => (await idbRows(page, "pages")).length).toBe(2);
-    const rows = (await idbRows<{ template: string; orderIndex: number; backgroundHex: string }>(page, "pages")).sort((a, b) => a.orderIndex - b.orderIndex);
+    const rows = (await idbRows<{ template: string; orderIndex: number }>(page, "pages")).sort((a, b) => a.orderIndex - b.orderIndex);
     expect(rows[0]!.template).toBe("graph");
-    expect(rows[1]!.template).toBe("lined"); // fresh default paper
-    expect(rows[1]!.backgroundHex).toBe("#FFFFFF");
+    expect(rows[1]!.template).toBe("graph"); // same paper
+    await expect.poll(async () => (await idbRows(page, "ink")).length).toBe(1); // only page 1 has handwriting; the new page is empty
+  });
+
+  test("Blank page (default paper) is still available from the page menu", async ({ page }) => {
+    await freshNotebook(page, "Blank option");
+    await page.getByRole("button", { name: "Paper settings" }).click();
+    await page.locator("#ptemplate").selectOption("dotted");
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "More page options" }).click();
+    await page.getByRole("menuitem", { name: "Blank page (default paper)" }).click();
+    await expect.poll(async () => (await idbRows(page, "pages")).length).toBe(2);
+    const rows = (await idbRows<{ template: string; orderIndex: number }>(page, "pages")).sort((a, b) => a.orderIndex - b.orderIndex);
+    expect([rows[0]!.template, rows[1]!.template]).toEqual(["dotted", "lined"]);
   });
 
   test("the + below the newest page adds exactly one page per tap", async ({ page }) => {
@@ -235,9 +249,9 @@ test.describe("adding pages", () => {
     expect(plus.y).toBeGreaterThan(lastRow.y + lastRow.height - 1);
   });
 
-  test("the top bar + adds one blank page right after the current page", async ({ page }) => {
+  test("the top bar + adds one page right after the current page", async ({ page }) => {
     await freshNotebook(page, "Top plus");
-    await page.getByRole("button", { name: "Add blank page", exact: true }).click();
+    await page.getByRole("button", { name: "Add page", exact: true }).click();
     await expect(page.locator(".page-row")).toHaveCount(2);
   });
 
@@ -262,4 +276,43 @@ test("diagnostics overlay shows what the device reports", async ({ page }) => {
   const hud = page.getByRole("log", { name: "Input diagnostics" });
   await expect(hud).toContainText("64×64px");
   await expect(hud).toContainText("accepted");
+});
+
+test.describe("changing a page's type", () => {
+  const holdRow = async (page: Page, index: number) => {
+    const b = (await page.locator(".page-row-hit").nth(index).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(650);
+    await page.mouse.up();
+  };
+
+  test("hold a page, change its type, keep the handwriting, and undo", async ({ page }) => {
+    await freshNotebook(page, "Change type");
+    const b = (await page.locator(".page").first().boundingBox())!;
+    await page.mouse.move(b.x + 120, b.y + 160); await page.mouse.down(); await page.mouse.move(b.x + 260, b.y + 190, { steps: 6 }); await page.mouse.up();
+    await expect.poll(async () => (await idbRows(page, "ink")).length).toBe(1);
+    await holdRow(page, 0);
+    await page.getByRole("menuitem", { name: "Change Page Type…" }).click();
+    const sheet = page.getByRole("dialog", { name: "Change Page Type" });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("radio", { name: /Lined/ })).toHaveAttribute("aria-checked", "true");
+    await sheet.getByRole("radio", { name: /Dotted/ }).click();
+    await expect.poll(async () => (await idbRows<{ template: string }>(page, "pages"))[0]!.template).toBe("dotted");
+    expect(await idbRows(page, "ink")).toHaveLength(1); // handwriting untouched
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await idbRows<{ template: string }>(page, "pages"))[0]!.template).toBe("lined");
+  });
+
+  test("change the type of several selected pages at once", async ({ page }) => {
+    await freshNotebook(page, "Bulk type");
+    await page.getByRole("button", { name: "Add blank page at end" }).click();
+    await expect(page.locator(".page-row")).toHaveCount(2);
+    await page.getByRole("complementary", { name: "Pages" }).getByRole("button", { name: "Select", exact: true }).click();
+    await page.locator(".page-row-hit").nth(0).click();
+    await page.locator(".page-row-hit").nth(1).click();
+    await page.getByRole("button", { name: "Change page type of selected pages" }).click();
+    await page.getByRole("dialog", { name: /Change Type of 2 Pages/ }).getByRole("radio", { name: "Grid", exact: true }).click();
+    await expect.poll(async () => (await idbRows<{ template: string }>(page, "pages")).map((p) => p.template)).toEqual(["grid", "grid"]);
+  });
 });

@@ -122,3 +122,38 @@ export function RenamePageSheet({ pageId }: { pageId: string }) {
     </SheetFrame>
   );
 }
+
+/** Pick a paper type for one or more pages. Handwriting and objects are never touched. */
+export function PageTypeSheet({ pageIds }: { pageIds: string[] }) {
+  const close = useUI((st) => st.closeSheet);
+  const pages = useLiveQuery(() => db.pages.bulkGet(pageIds), [pageIds.join(",")]) ?? [];
+  const present = pages.filter((p): p is PageRow => !!p);
+  const first = present[0];
+  if (!first) return null;
+  const currentKinds = new Set(present.map((p) => p.template));
+  const current = currentKinds.size === 1 ? first.template : null;
+
+  const choose = async (kind: TemplateKind) => {
+    const previous = await repo.changePageType(pageIds, kind);
+    close();
+    const n = previous.length;
+    useUI.getState().showToast(`${n === 1 ? "Page" : `${n} pages`} changed to ${TEMPLATE_LABELS[kind]}`, { label: "Undo", run: () => void repo.restorePageTypes(previous) });
+  };
+
+  return (
+    <SheetFrame title={present.length === 1 ? "Change Page Type" : `Change Type of ${present.length} Pages`} onClose={close} wide>
+      <p className="hint" style={{ marginBottom: 14 }}>Everything you have written stays exactly where it is. Only the lines or grid behind it change.</p>
+      <div className="type-grid" role="radiogroup" aria-label="Page type">
+        {TEMPLATE_KINDS.map((k) => (
+          <button key={k} role="radio" aria-checked={current === k} className={`type-card${current === k ? " on" : ""}`} onClick={() => void choose(k)}>
+            <div className="type-preview" style={{ aspectRatio: `${first.width} / ${first.height}` }}>
+              <PaperSvg paper={{ ...paperOf(first), template: k, spacing: TEMPLATE_DEFAULT_SPACING[k] }} lineScale={Math.max(1, first.width / 120)} />
+            </div>
+            <strong>{TEMPLATE_LABELS[k]}</strong>
+            {current === k && <span className="type-current">Current</span>}
+          </button>
+        ))}
+      </div>
+    </SheetFrame>
+  );
+}

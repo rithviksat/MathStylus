@@ -173,26 +173,30 @@ async function clonePage(src: PageRow, notebookId: string, orderIndex: number): 
 }
 
 export interface AddPageOptions {
-  /** Paper for the new page. Defaults to "lined" (callers pass the user's default template). */
+  /** Paper type for the new page (the other paper settings are still copied from the reference page). */
   template?: TemplateKind;
-  /** Copy the PAPER (never the handwriting) of this page instead of using a fresh default page. */
+  /** Page to copy the PAPER from. Defaults to the page the new one comes after. Handwriting is never copied. */
   likePageId?: string;
+  /** Use fresh default paper (white, Letter, standard margins) instead of copying another page. */
+  blank?: boolean;
 }
 
 /**
- * Inserts a NEW BLANK page after `afterId` (or at the end) with default paper: white, Letter, standard margins.
- * It never copies another page's paper unless `likePageId` is given, and never copies handwriting.
+ * Inserts a new page after `afterId` (or at the end). By default it has the SAME PAPER as the page it follows
+ * (template, colours, spacing, size, margins) but is empty: no handwriting, no objects.
  */
 export async function addPage(notebookId: string, afterId: string | null, opts: AddPageOptions = {}): Promise<PageRow> {
   return db.transaction("rw", tables(), async () => {
     const ordered = await pagesOf(notebookId);
     const after = afterId ? ordered.find((p) => p.id === afterId) : undefined;
-    const page = newPageRow(notebookId, ordered.length, opts.template ?? "lined");
-    const like = opts.likePageId ? await db.pages.get(opts.likePageId) : undefined;
-    if (like) {
+    const ref = opts.blank ? undefined : (opts.likePageId ? await db.pages.get(opts.likePageId) : after ?? ordered[ordered.length - 1]);
+    const template = opts.template ?? ref?.template ?? "lined";
+    const page = newPageRow(notebookId, ordered.length, template);
+    if (ref) {
       Object.assign(page, {
-        template: like.template, backgroundHex: like.backgroundHex, gridHex: like.gridHex, spacing: like.spacing,
-        width: like.width, height: like.height, margins: { ...like.margins }
+        backgroundHex: ref.backgroundHex, gridHex: ref.gridHex, width: ref.width, height: ref.height, margins: { ...ref.margins },
+        // a different template gets that template's natural spacing; the same template keeps the page's spacing
+        spacing: template === ref.template ? ref.spacing : TEMPLATE_DEFAULT_SPACING[template]
       });
     }
     await db.pages.add(page);
@@ -200,6 +204,36 @@ export async function addPage(notebookId: string, afterId: string | null, opts: 
     await applyOrder(notebookId, insertAfter(page.id, ordered.map((p) => p.id), index));
     await touchNotebook(notebookId);
     return (await db.pages.get(page.id)) as PageRow;
+  });
+}
+
+export interface PageTypeSnapshot { id: string; template: TemplateKind; spacing: number }
+
+/**
+ * Switches pages to another paper type (lined, grid, dotted, ...). Only paper fields change: handwriting and
+ * objects are untouched. Spacing follows the new template's default unless the page had custom spacing.
+ * Returns the previous state so the change can be undone.
+ */
+export async function changePageType(pageIds: readonly string[], kind: TemplateKind): Promise<PageTypeSnapshot[]> {
+  return db.transaction("rw", [db.pages, db.notebooks], async () => {
+    const previous: PageTypeSnapshot[] = [];
+    const notebooks = new Set<string>();
+    for (const id of pageIds) {
+      const p = await db.pages.get(id);
+      if (!p) continue;
+      previous.push({ id, template: p.template, spacing: p.spacing });
+      const customSpacing = p.spacing !== TEMPLATE_DEFAULT_SPACING[p.template];
+      await db.pages.update(id, { template: kind, spacing: customSpacing ? p.spacing : TEMPLATE_DEFAULT_SPACING[kind], modifiedAt: now() });
+      notebooks.add(p.notebookId);
+    }
+    for (const nb of notebooks) await touchNotebook(nb);
+    return previous;
+  });
+}
+
+export async function restorePageTypes(previous: readonly PageTypeSnapshot[]): Promise<void> {
+  await db.transaction("rw", [db.pages], async () => {
+    for (const p of previous) if (await db.pages.get(p.id)) await db.pages.update(p.id, { template: p.template, spacing: p.spacing, modifiedAt: now() });
   });
 }
 

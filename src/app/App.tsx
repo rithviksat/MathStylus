@@ -5,7 +5,7 @@ import { useFolders } from "../db/hooks";
 import { FavoritesScreen, HomeScreen, LibraryScreen, RecentsScreen } from "../library/screens";
 import { SettingsScreen } from "../library/SettingsScreen";
 import { FolderSheet, MoveSheet, NotebookSheet } from "../library/sheets";
-import { MovePagesSheet, PagePaperSheet, RenamePageSheet } from "../notebook/sheets";
+import { MovePagesSheet, PagePaperSheet, PageTypeSheet, RenamePageSheet } from "../notebook/sheets";
 import { NotebookScreen } from "../notebook/NotebookScreen";
 import { Icon, type IconName } from "../ui/Icon";
 import { ConfirmDialog, Toast } from "../ui/Sheet";
@@ -29,6 +29,7 @@ function SheetHost() {
     case "move": return <MoveSheet target={sheet.target} id={sheet.id} />;
     case "pagePaper": return <PagePaperSheet pageId={sheet.pageId} />;
     case "renamePage": return <RenamePageSheet pageId={sheet.pageId} />;
+    case "pageType": return <PageTypeSheet pageIds={sheet.pageIds} />;
     case "movePages": return <MovePagesSheet notebookId={sheet.notebookId} pageIds={sheet.pageIds} />;
   }
 }

@@ -78,6 +78,18 @@ describe("stroke stabilization", () => {
     expect(lag).toBeGreaterThanOrEqual(0);
   });
 
+  it("keeps a fast straight diagonal stroke straight, all the way to its end (no hook)", () => {
+    for (const strength of [0.3, 0.5, 0.9]) {
+      const st = new StrokeStabilizer(strength);
+      const raw: Sample[] = Array.from({ length: 9 }, (_, i) => ({ x: i * 22.5, y: i * 5, p: 0.5, t: i * 8 })); // line y = x * 0.222
+      const out = [...raw.map((s) => st.add(s)), ...st.finish(raw[raw.length - 1]!)];
+      // perpendicular distance of every output point from the true line through the origin
+      const slope = 5 / 22.5;
+      const dev = out.map((q) => Math.abs(q.y - slope * q.x) / Math.hypot(1, slope));
+      expect(Math.max(...dev)).toBeLessThan(0.6);
+    }
+  });
+
   it("smooths pressure so the width stops flickering", () => {
     const { raw } = circleSamples();
     const smooth = run(raw, 0.5);

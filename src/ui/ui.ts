@@ -8,6 +8,7 @@ export type Sheet =
   | { kind: "move"; target: "folder" | "notebook"; id: string }
   | { kind: "pagePaper"; pageId: string }
   | { kind: "renamePage"; pageId: string }
+  | { kind: "pageType"; pageIds: string[] }
   | { kind: "movePages"; notebookId: string; pageIds: string[] };
 
 export interface ConfirmRequest {

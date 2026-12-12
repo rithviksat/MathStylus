@@ -1,6 +1,6 @@
 # PROJECT_STATUS — MathStylus PWA
 
-_Last updated: 2026-12-11 — iPad fixes + blueprint area (1) built and tested on a PC; **area (1) is waiting for your iPad test**._
+_Last updated: 2026-12-11 — iPad test round 2 fixes built and tested on a PC; **waiting for your iPad test before area (2)**._
 
 ## What this is
 MathStylus is an installable, offline-first Progressive Web App (Safari → Add to Home Screen). The old native Swift app is preserved at git tag `native-final`. Live site: https://rithviksat.github.io/MathStylus/ — setup and the iPad test list are in `SETUP_PWA.md`.
@@ -9,25 +9,18 @@ MathStylus is an installable, offline-first Progressive Web App (Safari → Add 
 - **Automated** = real test runs (numbers below). **Desktop browsers** = Chromium + WebKit (Safari's engine) on a PC with synthetic mouse / pen / touch events — strong evidence for logic and UI flow, but **not an iPad**: it says nothing about Pencil latency/pressure feel, real finger contact behaviour, or home-screen install quirks.
 - **Needs iPad** = only you can confirm.
 
-## Latest test results (local)
-- Unit tests (Vitest): **137 passed** — rules, sorting, page deletion, layout, templates, repository on real IndexedDB, ink geometry/history/store, camera, palm filter, tap/long-press timing, scribble detection + targeting, shape fitting, ruler snapping, objects + unified undo, backup v1/v2, image bytes, DB upgrade v1→v2.
-- Browser tests (Playwright): **91 passed, 2 flaky (passed on automatic retry), 5 skipped by design** across Chromium + WebKit — library flows, drawing/persistence, eraser, lasso, Pencil-vs-finger, **finger scroll/pinch/double-tap with 60 px fingertips (and 140 px in standard mode)**, palm modes (off/standard/strict), tool names and double-tap specs, add-page behaviour, hold-a-page menu, scribble erase (word / part / empty paper / off / not-a-scribble), shapes, hold-to-snap, ruler, text boxes, pictures, cover photos, backup, offline.
-- Cloud CI on the previous deploy (commit 1a7423b): all jobs green, site live.
+## Latest test results (local, before deploy)
+- Unit tests (Vitest): **158 passed** — adds stroke stabilization (incl. "a fast diagonal stays straight"), scribble detection/targeting (24 cases), page paper/type changes.
+- Browser tests (Playwright, Chromium + WebKit): **127 passed, 0 failed, 0 flaky, 7 skipped by design** — adds lost-pointer-up recovery, cancel/commit, rapid strokes, gap-between-pages, smoothing measurements, scribble variants, add-page paper copying, change page type (single + several pages), plus all earlier suites.
 
-## What changed this round
-**Fixes from your first iPad test**
-1. *Gestures:* root cause found in the code — every finger touch wider than 40 px was rejected as a "palm", and iPad fingers report wider than that. Contact size is now used only in the opt-in Strict mode. Added a movement threshold so a resting hand doesn't scroll, lost-event recovery, and an **input diagnostics overlay** (Settings → Palm and wrist rejection, or notebook ⋯ menu) that shows exactly what the iPad reports.
-2. *Tool clarity:* current-tool pill, name flashes on equip, **double-tap a tool for its specifications**.
-3. *Add page:* always a fresh blank page; a **+ below the newest page**; hold a page for its menu (Duplicate kept).
-4. *Palm rejection option:* Off / Standard / Strict (Settings and notebook ⋯ menu).
-
-**Blueprint area (1): Scribble-to-Erase + shapes / ruler / text / images**
-- Scribble-to-Erase, Shapes + hold-to-snap, Ruler, Text boxes, Pictures (details in FEATURE_CHECKLIST.md).
-- Pictures and covers are stored as raw bytes (a WebKit IndexedDB limitation with Blobs was found and avoided); older Blob covers still display.
-- One undo history now covers ink and objects. Database upgraded to v2 (new `objects` table); an upgrade test proves existing notebooks and ink survive. Backups are now format v2 and still accept v1 files.
+## What changed in this round (iPad test #2)
+1. **Strokes randomly not writing — root cause found and fixed.** A new Pencil stroke was ignored whenever an earlier stroke was still marked "active"; one lost lift-off event therefore swallowed the next stroke (and only the stale stroke's own lift-off cleared it) — exactly "some strokes don't write, then others do". Now: a new pen-down finishes any stale stroke (**last pen wins**), `pointercancel` / lost capture / window-level lift-offs **commit what was drawn** instead of discarding it, strokes started in the gap between pages go to the nearest page, and a watchdog cleans up. The new tests reproduce the bug on the old code (5 of 7 failed) and pass now.
+2. **Bumpy writing — stroke stabilization.** One-Euro filter (heavy smoothing when slow, responsive when fast) on position + pressure smoothing, line ends exactly where the pen lifted, live preview identical to the saved stroke. **Smoothing 0–100 %** (default 50 %) in the Pen options and Settings. A self-test found and fixed a flaw where fast diagonal strokes drifted off the true line.
+3. **Scribble-to-Erase reliability.** Detection now works on an evenly resampled path (not event-rate dependent) and also accepts short/fast, looping and diagonal scribbles; it uses the **raw** pen samples (smoothing would round off the turnarounds — caught by the tests). It erases strokes the scribble crosses **or covers**, then completes a word once most of its strokes are going. A scribble that lands beside writing but touches nothing says so and stays ink. The diagnostics overlay explains each scribble ("3 of 4 sweeps needed", "5 crossed, 0 covered", …).
+4. **New pages copy the paper of the page they follow** (never its handwriting); "Blank page (default paper)" is in the + menu. **Hold a page → Change Page Type…** (grid of paper types; keeps all writing and objects; Undo toast; works for several selected pages).
 
 ## Not verified (needs your iPad)
-Pencil feel/latency, real finger contact sizes (the diagnostics overlay will show them), pinch/double-tap on hardware, palm behaviour with your hand, scribble feel on real handwriting (thresholds may need tuning), hold-to-snap timing, ruler dragging with a finger, text editing with the iPad keyboard, picture picker on iPad, PWA install and storage persistence.
+Pencil feel/latency and **how smooth the smoothed line feels** (tune with the Smoothing slider), whether any stroke is still skipped (the diagnostics overlay now logs "recovered stale stroke" etc.), scribble feel on your real handwriting (the overlay explains each decision), real finger contact sizes, palm behaviour with your hand, hold-to-snap timing, ruler dragging with a finger, text editing with the iPad keyboard, picture picker, PWA install and storage persistence.
 
 ## Architecture notes
 - `src/ink/` — stroke model, geometry, history/store (unified undo: ink patches + object commands), renderer, camera, **viewport controller** (pointer routing, palm filter, tools), `palm.ts`, `scribble.ts`, `grouping.ts`, `shapes.ts`, `ruler.ts`.

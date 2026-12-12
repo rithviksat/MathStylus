@@ -105,27 +105,40 @@ describe("pages", () => {
     expect(await ink(nb.id)).toEqual(["drawing-1"]);
     expect((await repo.pagesOf(nb.id))[0]!.template).toBe("graph");
   });
-  it("a new page is always fresh and blank, never a copy of the page it follows", async () => {
-    const { nb, ids } = await makeNotebook(1);
-    await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1", spacing: 40, margins: { top: 90, left: 90, bottom: 90, right: 90 }, width: 420, height: 595 });
+  it("a new page has the same paper as the page it follows, but none of its handwriting", async () => {
+    const { nb, ids } = await makeNotebook(2);
+    await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1", spacing: 40, margins: { top: 90, left: 80, bottom: 70, right: 60 }, width: 420, height: 595 });
+    await repo.addObject({ pageId: ids[0]!, kind: "text", x: 1, y: 1, w: 50, h: 20, text: { text: "hi", fontSize: 18, color: "#000000", bold: false, italic: false, align: "left", fontKey: "sans" } });
     const next = await repo.addPage(nb.id, ids[0]!);
-    expect(next.template).toBe("lined"); // default paper
-    expect(next.backgroundHex).toBe("#FFFFFF");
-    expect(next.spacing).toBe(28);
-    expect(next.margins).toEqual({ top: 36, left: 36, bottom: 36, right: 36 });
-    expect([next.width, next.height]).toEqual([612, 792]);
+    expect(next.template).toBe("dotted");
+    expect(next.backgroundHex).toBe("#FFF8E1");
+    expect(next.spacing).toBe(40);
+    expect(next.margins).toEqual({ top: 90, left: 80, bottom: 70, right: 60 });
+    expect([next.width, next.height]).toEqual([420, 595]);
     expect(await repo.loadInk(next.id)).toBeNull(); // no handwriting copied
+    expect(await db.objects.where("pageId").equals(next.id).count()).toBe(0); // no objects copied
+    expect(await idsOf(nb.id)).toEqual([ids[0], next.id, ids[1]]); // placed right after it
   });
-  it("a new page can use a chosen template, or deliberately copy another page's paper", async () => {
+  it("with no page given it follows the last page", async () => {
+    const { nb, ids } = await makeNotebook(2);
+    await repo.updatePagePaper(ids[1]!, { template: "graph", backgroundHex: "#E7F5FF" });
+    const next = await repo.addPage(nb.id, null);
+    expect(next.template).toBe("graph");
+    expect(next.backgroundHex).toBe("#E7F5FF");
+    expect(await idsOf(nb.id)).toEqual([...ids, next.id]);
+  });
+  it("blank gives default paper; a chosen template keeps the colours and size but uses that template's spacing", async () => {
     const { nb, ids } = await makeNotebook(1);
-    await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1" });
+    await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1", width: 420, height: 595 });
+    const blank = await repo.addPage(nb.id, ids[0]!, { blank: true });
+    expect([blank.template, blank.backgroundHex, blank.width, blank.spacing]).toEqual(["lined", "#FFFFFF", 612, 28]);
     const graph = await repo.addPage(nb.id, ids[0]!, { template: "graph" });
     expect(graph.template).toBe("graph");
-    expect(graph.backgroundHex).toBe("#FFFFFF");
-    const like = await repo.addPage(nb.id, ids[0]!, { likePageId: ids[0]! });
+    expect(graph.backgroundHex).toBe("#FFF8E1");
+    expect([graph.width, graph.height]).toEqual([420, 595]);
+    expect(graph.spacing).toBe(20); // graph's own default
+    const like = await repo.addPage(nb.id, blank.id, { likePageId: ids[0]! });
     expect(like.template).toBe("dotted");
-    expect(like.backgroundHex).toBe("#FFF8E1");
-    expect(await repo.loadInk(like.id)).toBeNull();
   });
   it("insert after places the page right behind the reference page", async () => {
     const { nb, ids } = await makeNotebook(3);
@@ -195,5 +208,30 @@ describe("folders and notebooks", () => {
     const pages = await repo.pagesOf(nb.id);
     expect(pages).toHaveLength(1);
     expect(pages[0]!.template).toBe("cornell");
+  });
+});
+
+describe("changing the page type", () => {
+  it("changes the paper but keeps handwriting and objects, and follows default spacing", async () => {
+    const { nb, ids } = await makeNotebook(3);
+    await repo.updatePagePaper(ids[1]!, { spacing: 33 }); // custom spacing on page 2
+    await repo.addObject({ pageId: ids[0]!, kind: "text", x: 1, y: 1, w: 50, h: 20, text: { text: "hi", fontSize: 18, color: "#000000", bold: false, italic: false, align: "left", fontKey: "sans" } });
+    const previous = await repo.changePageType([ids[0]!, ids[1]!], "graph");
+    expect(previous.map((p) => p.template)).toEqual(["lined", "lined"]);
+    const pages = await repo.pagesOf(nb.id);
+    expect(pages.map((p) => p.template)).toEqual(["graph", "graph", "lined"]);
+    expect(pages[0]!.spacing).toBe(20); // was the lined default (28) -> graph default
+    expect(pages[1]!.spacing).toBe(33); // custom spacing is kept
+    expect(await ink(nb.id)).toEqual(["drawing-1", "drawing-2", "drawing-3"]); // handwriting untouched
+    expect(await db.objects.count()).toBe(1);
+  });
+  it("can be undone and ignores pages that no longer exist", async () => {
+    const { nb, ids } = await makeNotebook(2);
+    const previous = await repo.changePageType([ids[0]!, "gone"], "dotted");
+    expect(previous).toHaveLength(1);
+    expect((await repo.pagesOf(nb.id))[0]!.template).toBe("dotted");
+    await repo.restorePageTypes(previous);
+    const p = (await repo.pagesOf(nb.id))[0]!;
+    expect([p.template, p.spacing]).toEqual(["lined", 28]);
   });
 });

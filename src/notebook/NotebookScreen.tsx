@@ -173,12 +173,12 @@ export function NotebookScreen({ id }: { id: string }) {
   }, [undo, redo]);
 
   // ── page actions ──
-  /** Adds a fresh BLANK page (default paper). `likePageId` deliberately copies another page's paper. Guards against double-fire. */
-  const addPage = async (afterId: string | null, opts: { template?: (typeof TEMPLATE_KINDS)[number]; likePageId?: string } = {}) => {
+  /** Adds a page with the same paper as the page it follows (never its handwriting). Guards against double-fire. */
+  const addPage = async (afterId: string | null, opts: { template?: (typeof TEMPLATE_KINDS)[number]; likePageId?: string; blank?: boolean } = {}) => {
     if (adding.current) return;
     adding.current = true;
     try {
-      const p = await repo.addPage(id, afterId, { template: opts.template ?? useSettings.getState().defaultTemplate, ...(opts.likePageId ? { likePageId: opts.likePageId } : {}) });
+      const p = await repo.addPage(id, afterId, { ...(opts.template ? { template: opts.template } : {}), ...(opts.likePageId ? { likePageId: opts.likePageId } : {}), ...(opts.blank ? { blank: true } : {}) });
       pending.current = p.id;
     } finally {
       setTimeout(() => { adding.current = false; }, 300);
@@ -217,6 +217,7 @@ export function NotebookScreen({ id }: { id: string }) {
     select: (pid) => { setCurrentId(pid); ctrl.current?.scrollToPage(pid); if (window.innerWidth < 980) setSidebar(false); },
     rename: (p: PageRow) => openSheet({ kind: "renamePage", pageId: p.id }),
     duplicate: (pid) => void repo.duplicatePage(pid),
+    changeType: (ids) => openSheet({ kind: "pageType", pageIds: ids }),
     insertAfter: (pid) => void addPage(pid),
     addAtEnd: () => void addPage(list[list.length - 1]?.id ?? null),
     bookmark: (p) => void repo.updatePagePaper(p.id, { isBookmarked: !p.isBookmarked }),
@@ -256,10 +257,9 @@ export function NotebookScreen({ id }: { id: string }) {
           <button className="icon-btn" aria-label="Undo" disabled={!hist.undo} onClick={undo}><Icon name="undo" size={22} /></button>
           <button className="icon-btn" aria-label="Redo" disabled={!hist.redo} onClick={redo}><Icon name="redo" size={22} /></button>
           <span className="bar-sep" />
-          <button className="icon-btn" aria-label="Add blank page" title="Add a blank page after this one" onClick={() => void addPage(current?.id ?? null)}><Icon name="plus" size={22} /></button>
+          <button className="icon-btn" aria-label="Add page" title="Add a page after this one (same paper)" onClick={() => void addPage(current?.id ?? null)}><Icon name="plus" size={22} /></button>
           <MenuButton label="More page options" className="icon-btn small" items={[
-            { label: "Blank page at end", icon: "plus", onSelect: () => void addPage(list[list.length - 1]?.id ?? null) },
-            { label: "New page like this one (copy paper)", icon: "duplicate", onSelect: () => current && void addPage(current.id, { likePageId: current.id }) },
+            { label: "Blank page (default paper)", icon: "plus", onSelect: () => void addPage(current?.id ?? null, { blank: true }) },
             ...TEMPLATE_KINDS.map((k, i) => ({ label: `New ${TEMPLATE_LABELS[k]} page`, icon: "paper" as const, divider: i === 0, onSelect: () => void addPage(current?.id ?? null, { template: k }) }))
           ]}><Icon name="chevronDown" size={16} /></MenuButton>
           <button className={`icon-btn${current?.isBookmarked ? " on" : ""}`} aria-label="Bookmark page" aria-pressed={!!current?.isBookmarked} onClick={() => current && void repo.updatePagePaper(current.id, { isBookmarked: !current.isBookmarked })}><Icon name="bookmark" fill={!!current?.isBookmarked} size={22} /></button>

@@ -24,33 +24,30 @@ When you (or I) publish a new version, the app shows **"A new version of MathSty
 - Don't use "Clear History and Website Data" in Safari settings for this site — that erases the notebooks. Removing the Home Screen icon can also erase them: back up first.
 
 ## 5. What to test on the iPad (tell me what fails)
-Open the app from the Home Screen icon. If you installed it earlier, close it completely and reopen it with internet so the "new version ready — Reload" banner appears, then tap **Reload**.
+Open the app from the Home Screen icon with internet on; when the "new version ready" banner appears, tap **Reload** (close and reopen the app if you don't see it).
 
-**A. Gestures (the first bug)**
-- [ ] One finger drags the pages up and down (with a little momentum). Two fingers pinch-zoom. Double-tap with a finger zooms in, and again zooms out.
-- [ ] If anything still fails: Settings → **Palm and wrist rejection → Show input diagnostics** (or notebook ⋯ → Input diagnostics). Touch the page and send me a screenshot of the black box — it shows the finger size the iPad reports and whether each touch was accepted.
-- [ ] Palm rejection: while writing with the Pencil, rest your palm/fingers. Try **Standard**, then **Strict** and **Off** (Settings or notebook ⋯). Which one feels right?
+**A. Strokes that used to be skipped**
+- [ ] Write lots of quick strokes, letters and words for a few minutes, including right after resting your hand. Does every stroke appear now?
+- [ ] If one is still missed: Settings → Palm and wrist rejection → **Show input diagnostics**, write again, and send a screenshot of the black box. It now says things like "recovered stale stroke" or "committed on cancel" when it had to rescue a stroke.
 
-**B. Tools you can see**
-- [ ] Tap each tool: its **name flashes** and the pill in the top bar shows it.
-- [ ] **Double-tap** a tool: its options appear (size, color, opacity, preview, presets; eraser type; etc.).
+**B. Smooth writing**
+- [ ] Write normally: is the line smoother than before? Open the Pen options (double-tap Pen) and try the **Smoothing** slider: 0 % (raw), 50 % (default), 100 %. Which feels best? Does the line lag behind the Pencil tip at higher values?
 
-**C. Pages**
-- [ ] The dashed **Add page** button under the last page adds a blank page. The top-bar **+** adds a blank page after the current one.
-- [ ] **Hold** a page in the list: its menu appears with **Duplicate**.
-- [ ] Deleting a middle page, then page 1, removes only the page you chose.
+**C. Scribble to erase** (Settings → Scribble to Erase to tune)
+- [ ] Write two words and scribble back and forth over one — quick and slow, small and big, zig-zag and loopy. Does the word disappear each time? (Toast gives you **Undo**.)
+- [ ] Scribble over just part of a word: only the strokes you covered go (unless you covered most of the word).
+- [ ] Scribble on empty paper: it just stays as ink. Scribble right beside writing without touching it: a message says it was kept as ink.
+- [ ] When one doesn't work, the diagnostics box says why (e.g. "2 sweeps (needs 4)"). Send me a screenshot.
 
-**D. New in this version**
-- [ ] **Scribble to erase:** write two words, then scribble back and forth over one. Only that word disappears; a toast offers **Undo**. Try a small scribble over just one letter. Try scribbling on empty paper (it should just stay as ink). Turn it off/tune it in Settings → Scribble to Erase or the Pen options.
-- [ ] **Shapes:** choose Shapes, double-tap it to pick line / arrow / rectangle / ellipse / triangle, then drag.
-- [ ] **Hold to snap:** with the pen, draw a rough circle or rectangle and keep the Pencil still for half a second before lifting — it becomes a clean shape (toast with Undo).
-- [ ] **Ruler:** tap the ruler button, drag the middle knob to move it, the end knobs to rotate it, then draw along its edge: the line is perfectly straight.
-- [ ] **Text:** choose Text, tap the page, type. Choose Select, tap the text box to move it, resize it with the bottom corners, and use the bar for size / bold / italic / font / color. Double-tap the box to edit it again.
-- [ ] **Pictures:** tap the picture button and choose a photo. Move and resize it. Undo / redo work for all of this together with your writing.
+**D. Pages**
+- [ ] The dashed **Add page** under the page list, and the **+** in the top bar, make a new page with the **same paper** as the page before it (lines, grid, colour…) but empty.
+- [ ] The small arrow next to **+** has **Blank page (default paper)** and any paper type.
+- [ ] **Hold a page** in the list: the menu has Duplicate and **Change Page Type…** — pick a type and your writing stays. Try Undo in the toast. In Select mode, tick several pages and use the paper icon to change them all.
 
-**E. Safety**
-- [ ] Close the app completely and reopen it: everything is still there. Airplane mode: still works.
-- [ ] Settings → Back Up saves a file in Files; Restore from it works.
+**E. Still worth a quick check**
+- [ ] Finger scroll / pinch / double-tap zoom; palm rejection modes; tool names and double-tap options.
+- [ ] Shapes, hold-to-snap, ruler, text boxes, pictures, undo/redo.
+- [ ] Close the app completely and reopen: everything is there. Settings → Back Up works.
 
 ## For development on Windows
 ```
