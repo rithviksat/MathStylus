@@ -24,4 +24,4 @@ export interface PagePatch {
   added: { index: number; stroke: Stroke }[];
 }
 
-export type ActiveTool = InkTool | "eraser" | "lasso" | "laser" | "hand" | "shape";
+export type ActiveTool = InkTool | "eraser" | "lasso" | "laser" | "hand" | "shape" | "text" | "select";

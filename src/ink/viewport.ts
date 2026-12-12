@@ -6,6 +6,7 @@ import {
 } from "./geometry";
 import { addStrokes, removeStrokes, replaceStrokes } from "./history";
 import { PalmFilter, type PalmMode } from "./palm";
+import { useView } from "./viewStore";
 import { projectOnSnap, rulerSnapAt, type RulerSnap, type RulerState } from "./ruler";
 import { densify, fitShape, shapePolylines, type P as ShapePt, type ShapeKind } from "./shapes";
 import { analyzeScribble, findScribbleTargets, type ScribbleSettings } from "./scribble";
@@ -26,6 +27,10 @@ export interface ViewportCallbacks {
   onScribbleErased?(count: number): void;
   /** Hold-to-snap replaced a rough stroke with a clean shape (one undo step). */
   onShapeSnapped?(kind: string): void;
+  /** Text tool: the pen tapped empty page space at this page position. */
+  onPlaceText?(pageId: string, x: number, y: number): void;
+  /** Select / Text tool: the pen tapped empty space (deselect). */
+  onTapEmpty?(): void;
 }
 
 export interface ViewportOptions {
@@ -110,6 +115,7 @@ export class NotebookViewport {
   // tool state
   private live: LiveStroke | null = null;
   private liveShape: LiveShape | null = null;
+  private tapTool: { frame: PageFrame | null; x: number; y: number; moved: boolean } | null = null;
   private eraserAt: { x: number; y: number } | null = null;
   private eraserLast: { frame: PageFrame; x: number; y: number } | null = null;
   private lassoPts: number[] | null = null; // screen px
@@ -196,6 +202,7 @@ export class NotebookViewport {
   private applyCamera(): void {
     this.cam = this.clamp(this.cam);
     const { zoom, tx, ty } = this.cam;
+    if (Math.abs(useView.getState().zoom - zoom) > 0.005) useView.setState({ zoom });
     this.o.world.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${zoom})`;
     if (!this.raf) this.raf = requestAnimationFrame(this.frame);
     if (this.settleTimer) clearTimeout(this.settleTimer);
@@ -311,6 +318,9 @@ export class NotebookViewport {
   }
 
   private onDown = (e: PointerEvent) => {
+    // While editing objects, pen/mouse presses ON an object belong to that object (drag, resize, edit text).
+    const tool = this.o.getTool().tool;
+    if ((tool === "select" || tool === "text") && e.pointerType !== "touch" && (e.target as Element | null)?.closest?.("[data-object]")) return;
     e.preventDefault();
     const p = this.local(e);
     const now = performance.now();
@@ -513,6 +523,10 @@ export class NotebookViewport {
       case "lasso":
         this.beginLasso(p);
         break;
+      case "text":
+      case "select":
+        this.tapTool = { frame: this.frameAtScreen(p.x, p.y), x: p.x, y: p.y, moved: false };
+        break;
       case "shape": {
         const frame = this.frameAtScreen(p.x, p.y);
         if (!frame) { this.activeInk = null; return; }
@@ -550,6 +564,9 @@ export class NotebookViewport {
       this.eraserAt = p;
     } else if (t === "lasso") {
       this.moveLasso(p);
+    } else if (t === "text" || t === "select") {
+      const tt = this.tapTool;
+      if (tt && Math.hypot(p.x - tt.x, p.y - tt.y) > 8) tt.moved = true;
     } else if (t === "shape") {
       const sh = this.liveShape;
       if (sh) sh.b = this.toPage(sh.frame, p.x, p.y);
@@ -565,6 +582,17 @@ export class NotebookViewport {
     if (t === "eraser") { this.o.store.endGroup(); this.eraserLast = null; this.eraserAt = null; return; }
     if (t === "lasso") { this.endLasso(p); return; }
     if (t === "shape") { this.finishShape(); return; }
+    if (t === "text" || t === "select") {
+      const tt = this.tapTool;
+      this.tapTool = null;
+      if (tt && !tt.moved) {
+        if (t === "text" && tt.frame) {
+          const q = this.toPage(tt.frame, tt.x, tt.y);
+          this.o.callbacks.onPlaceText?.(tt.frame.id, q.x, q.y);
+        } else this.o.callbacks.onTapEmpty?.();
+      }
+      return;
+    }
     this.finishStroke();
   }
 
@@ -573,7 +601,7 @@ export class NotebookViewport {
     const t = this.o.getTool().tool;
     if (t === "eraser") this.o.store.endGroup();
     if (t === "lasso" && this.drag) this.o.store.endGroup();
-    this.live = null; this.liveShape = null; this.lassoPts = null; this.drag = null; this.laserDown = false; this.eraserAt = null;
+    this.live = null; this.liveShape = null; this.tapTool = null; this.lassoPts = null; this.drag = null; this.laserDown = false; this.eraserAt = null;
     this.activeInk = null;
     this.requestFrame();
   }

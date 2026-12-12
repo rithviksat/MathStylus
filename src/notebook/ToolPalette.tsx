@@ -7,9 +7,9 @@ import { DoubleTapDetector } from "../ui/doubleTap";
 import { Icon } from "../ui/Icon";
 import { ToolSpecs } from "./ToolSpecs";
 
-const ORDER: ActiveTool[] = ["pen", "pencil", "highlighter", "eraser", "lasso", "shape", "laser", "hand"];
+const ORDER: ActiveTool[] = ["pen", "pencil", "highlighter", "eraser", "lasso", "shape", "text", "select", "laser", "hand"];
 
-export function ToolPalette() {
+export function ToolPalette({ onInsertImage }: { onInsertImage: (file: File) => void }) {
   const tool = useTool((s) => s.tool);
   const setTool = useTool((s) => s.setTool);
   const { specsOpen, flash, openSpecs, closeSpecs, flashTool } = useToolUi();
@@ -80,6 +80,10 @@ export function ToolPalette() {
               );
             })}
             <span className="palette-sep" />
+            <label className="palette-tool" aria-label="Insert picture" title="Insert a picture from your photos or files">
+              <Icon name="image" size={22} />
+              <input type="file" accept="image/*" hidden aria-label="Choose picture" onChange={(e) => { const f = e.target.files?.[0]; if (f) onInsertImage(f); e.target.value = ""; }} />
+            </label>
             <button className={`palette-tool${rulerOn ? " on" : ""}`} aria-label="Ruler" aria-pressed={rulerOn} title="Ruler: draw along its edge for straight lines" onClick={toggleRuler}><Icon name="ruler" size={22} /></button>
             <button className="palette-tool" aria-label="Hide tools" onClick={() => { closeSpecs(); setCollapsed(true); }}><Icon name="chevronDown" size={20} /></button>
           </div>

@@ -12,7 +12,9 @@ export const TOOL_META: Record<ActiveTool, { name: string; icon: IconName; hint:
   lasso: { name: "Lasso select", icon: "lasso", hint: "Draw around handwriting to select, move, resize or rotate it." },
   laser: { name: "Laser pointer", icon: "laser", hint: "A glowing trail that fades away. Nothing is saved." },
   hand: { name: "Hand", icon: "hand", hint: "Drag with the Pencil to move around the page." },
-  shape: { name: "Shapes", icon: "shapes", hint: "Drag to draw a clean line, arrow, rectangle, ellipse or triangle." }
+  shape: { name: "Shapes", icon: "shapes", hint: "Drag to draw a clean line, arrow, rectangle, ellipse or triangle." },
+  text: { name: "Text", icon: "text", hint: "Tap the page to add a text box, then type." },
+  select: { name: "Select", icon: "cursor", hint: "Tap a text box or picture to move, resize, edit or delete it." }
 };
 
 /** The name shown when a tool is equipped, e.g. "Eraser — whole stroke". */

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { db } from "../db/db";
+import { db, type StoredImage } from "../db/db";
+import { toStored } from "../db/image";
 import { useFolders, useNotebooks } from "../db/hooks";
 import * as repo from "../db/repo";
 import { canMoveFolder } from "../core/rules";
@@ -70,7 +71,7 @@ export function NotebookSheet({ mode, folderId, id }: { mode: "create" | "edit";
   const existing = id ? notebooks?.find((n) => n.id === id) : undefined;
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(PALETTE[0]!);
-  const [image, setImage] = useState<Blob | undefined>(undefined);
+  const [image, setImage] = useState<Blob | StoredImage | undefined>(undefined);
   const [template, setTemplate] = useState<TemplateKind>(defaultTemplate);
   const [busy, setBusy] = useState(false);
   const loaded = useRef(false);
@@ -81,7 +82,7 @@ export function NotebookSheet({ mode, folderId, id }: { mode: "create" | "edit";
   const pick = async (file: File | undefined) => {
     if (!file) return;
     setBusy(true);
-    try { setImage(await downscaleImage(file)); } catch { useUI.getState().showToast("Couldn’t read that image"); } finally { setBusy(false); }
+    try { setImage(await toStored(await downscaleImage(file))); } catch { useUI.getState().showToast("Couldn’t read that image"); } finally { setBusy(false); }
   };
 
   const save = async () => {

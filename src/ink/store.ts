@@ -7,6 +7,15 @@ export type InkEvent = { pageId: string; kind: "reset" } | { pageId: string; kin
 
 const MAX_HISTORY = 300;
 
+/** An undoable action that is not an ink patch (e.g. adding or moving a text box or image). */
+export interface Command {
+  pageIds: string[];
+  undo: () => void | Promise<void>;
+  redo: () => void | Promise<void>;
+}
+
+type Entry = { kind: "ink"; patches: PagePatch[] } | { kind: "cmd"; cmd: Command };
+
 /**
  * In-memory ink for the pages that are open, with undo/redo and debounced, crash-safe persistence.
  * Drawing code only talks to this class; it never touches the database directly.
@@ -18,8 +27,9 @@ export class InkStore {
   private historyListeners = new Set<() => void>();
   private dirty = new Set<string>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private undoStack: PagePatch[][] = [];
-  private redoStack: PagePatch[][] = [];
+  private undoStack: Entry[] = [];
+  private redoStack: Entry[] = [];
+  private cmdJobs = new Set<Promise<void>>();
   private inflight = new Set<Promise<void>>();
 
   constructor(
@@ -103,30 +113,50 @@ export class InkStore {
     else this.pushHistory(real);
   }
 
+  /** Records an already-performed non-ink action so Undo/Redo can reverse it in order with ink edits. */
+  pushCommand(cmd: Command): void {
+    this.pushEntry({ kind: "cmd", cmd });
+  }
+
+  /** Resolves when any in-flight undo/redo command has finished (used by tests and by flush). */
+  async settled(): Promise<void> {
+    while (this.cmdJobs.size) await Promise.all([...this.cmdJobs]);
+  }
+
+  private runCommand(fn: () => void | Promise<void>): void {
+    const job = Promise.resolve(fn()).catch((e) => console.error("Undo/redo command failed", e)).finally(() => this.cmdJobs.delete(job));
+    this.cmdJobs.add(job);
+  }
+
   private pushHistory(group: PagePatch[]): void {
-    this.undoStack.push(group);
+    this.pushEntry({ kind: "ink", patches: group });
+  }
+
+  private pushEntry(entry: Entry): void {
+    this.undoStack.push(entry);
     if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
     this.redoStack = [];
     this.emitHistory();
   }
 
   undo(): string[] {
-    const group = this.undoStack.pop();
-    if (!group) return [];
-    const inverse = [...group].reverse().map(invertPatch);
-    this.applyAll(inverse, true);
-    this.redoStack.push(group);
+    const entry = this.undoStack.pop();
+    if (!entry) return [];
+    this.redoStack.push(entry);
     this.emitHistory();
-    return group.map((p) => p.pageId);
+    if (entry.kind === "cmd") { this.runCommand(entry.cmd.undo); return entry.cmd.pageIds; }
+    this.applyAll([...entry.patches].reverse().map(invertPatch), true);
+    return entry.patches.map((p) => p.pageId);
   }
 
   redo(): string[] {
-    const group = this.redoStack.pop();
-    if (!group) return [];
-    this.applyAll(group, true);
-    this.undoStack.push(group);
+    const entry = this.redoStack.pop();
+    if (!entry) return [];
+    this.undoStack.push(entry);
     this.emitHistory();
-    return group.map((p) => p.pageId);
+    if (entry.kind === "cmd") { this.runCommand(entry.cmd.redo); return entry.cmd.pageIds; }
+    this.applyAll(entry.patches, true);
+    return entry.patches.map((p) => p.pageId);
   }
 
   private applyAll(patches: PagePatch[], forceReset = false): void {
@@ -150,7 +180,12 @@ export class InkStore {
     const t = this.timers.get(pageId);
     if (t) clearTimeout(t);
     this.timers.delete(pageId);
-    const prune = (stack: PagePatch[][]) => stack.map((g) => g.filter((p) => p.pageId !== pageId)).filter((g) => g.length > 0);
+    const prune = (stack: Entry[]): Entry[] =>
+      stack.flatMap((e): Entry[] => {
+        if (e.kind === "cmd") return e.cmd.pageIds.includes(pageId) ? [] : [e];
+        const patches = e.patches.filter((p) => p.pageId !== pageId);
+        return patches.length ? [{ kind: "ink", patches }] : [];
+      });
     this.undoStack = prune(this.undoStack);
     this.redoStack = prune(this.redoStack);
     this.listeners.delete(pageId);

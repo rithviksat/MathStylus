@@ -1,0 +1,33 @@
+import { test } from "@playwright/test";
+import { createNotebook, drawLine, openApp, openNotebook, visiblePageBox } from "./helpers";
+
+test("screenshots: text box, shapes, ruler, specs", async ({ page }) => {
+  test.skip(!process.env.SHOTS, "design screenshots only on demand");
+  await openApp(page);
+  await page.evaluate(() => new Promise<void>((r) => { const q = indexedDB.deleteDatabase("mathstylus"); q.onsuccess = q.onerror = q.onblocked = () => r(); }));
+  await page.reload();
+  await createNotebook(page, "Algebra");
+  await openNotebook(page, "Algebra");
+  const tool = (n: string) => page.getByRole("toolbar", { name: "Drawing tools" }).getByRole("button", { name: n, exact: true });
+  await drawLine(page, [90, 140], [330, 150]);
+  await tool("Text").click();
+  const b = await visiblePageBox(page);
+  await page.mouse.click(b.x + 120, b.y + 230);
+  await page.locator('.obj-text[contenteditable="true"]').waitFor();
+  await page.keyboard.type("Solve for x:  2x + 5 = 15");
+  await page.keyboard.press("Escape");
+  await tool("Shapes").dblclick();
+  await page.getByRole("radio", { name: "Rectangle" }).click();
+  await page.keyboard.press("Escape");
+  const box = await visiblePageBox(page);
+  await page.mouse.move(box.x + 120, box.y + 320); await page.mouse.down();
+  await page.mouse.move(box.x + 330, box.y + 420, { steps: 8 }); await page.mouse.up();
+  await tool("Ruler").click();
+  await tool("Select").click();
+  await page.locator(".obj-text").first().click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: "e2e/shots/9-objects.png" });
+  await tool("Text").dblclick();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "e2e/shots/10-text-specs.png" });
+});

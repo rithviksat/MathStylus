@@ -1,49 +1,48 @@
 # PROJECT_STATUS — MathStylus PWA
 
-_Last updated: 2026-12-11 — Phase 0 + 1 + 2 (foundation, notebooks, ink engine) complete in code and tested in desktop browsers; **not yet tried on an iPad**._
+_Last updated: 2026-12-11 — iPad fixes + blueprint area (1) built and tested on a PC; **area (1) is waiting for your iPad test**._
 
-## What this is now
-The native Swift/iOS app was abandoned (no Mac, 7-day sideloading, no way to run anything locally). MathStylus is rebuilt as an installable **Progressive Web App**: iPad Safari → Share → Add to Home Screen. The old native code is preserved in git at tag `native-final`.
+## What this is
+MathStylus is an installable, offline-first Progressive Web App (Safari → Add to Home Screen). The old native Swift app is preserved at git tag `native-final`. Live site: https://rithviksat.github.io/MathStylus/ — setup and the iPad test list are in `SETUP_PWA.md`.
 
 ## Testing legend
-- **Automated** = checked by tests that really ran (numbers below).
-- **Desktop browsers** = run in real Chromium and WebKit (Safari's engine) on Windows with synthetic mouse / pen / touch events. This is strong evidence for logic and UI flow, but it is **not** an iPad: it says nothing about Apple Pencil latency, pressure feel, Safari gestures, or home-screen install behavior.
+- **Automated** = real test runs (numbers below). **Desktop browsers** = Chromium + WebKit (Safari's engine) on a PC with synthetic mouse / pen / touch events — strong evidence for logic and UI flow, but **not an iPad**: it says nothing about Pencil latency/pressure feel, real finger contact behaviour, or home-screen install quirks.
 - **Needs iPad** = only you can confirm.
 
-## Test results (latest local run)
-- Unit tests (Vitest): **81 passed** — core rules, sorting, page deletion, vertical layout, paper templates, repository against a real IndexedDB implementation, ink serialization/geometry/history/store, camera math, routing, backup/restore.
-- Browser tests (Playwright): **20 passed** (10 scenarios × Chromium + WebKit): library CRUD, cycle-safe folder moves, drawing + persistence across reload, undo/redo, eraser, Pencil-vs-finger (palm) rejection with stored pressure, **page deletion regression** (delete page 3, then page 1, cancel, last-page protection, ink stays with the right page), paper change keeps ink, lasso select/delete/undo, backup file, offline reload with the service worker.
-- Typecheck: clean. Production build: succeeds; PWA manifest + service worker generated.
-- **Cloud CI (GitHub Actions, Linux, Node 24, commit 26eedce):** typecheck OK, 81 unit tests passed, 20 browser tests passed (Chromium + WebKit), production build for the `/MathStylus/` path verified (manifest, service worker, icons). Deploy to Pages was blocked only because Pages was not yet enabled in repo settings.
+## Latest test results (local)
+- Unit tests (Vitest): **137 passed** — rules, sorting, page deletion, layout, templates, repository on real IndexedDB, ink geometry/history/store, camera, palm filter, tap/long-press timing, scribble detection + targeting, shape fitting, ruler snapping, objects + unified undo, backup v1/v2, image bytes, DB upgrade v1→v2.
+- Browser tests (Playwright): **91 passed, 2 flaky (passed on automatic retry), 5 skipped by design** across Chromium + WebKit — library flows, drawing/persistence, eraser, lasso, Pencil-vs-finger, **finger scroll/pinch/double-tap with 60 px fingertips (and 140 px in standard mode)**, palm modes (off/standard/strict), tool names and double-tap specs, add-page behaviour, hold-a-page menu, scribble erase (word / part / empty paper / off / not-a-scribble), shapes, hold-to-snap, ruler, text boxes, pictures, cover photos, backup, offline.
+- Cloud CI on the previous deploy (commit 1a7423b): all jobs green, site live.
 
-## Done (implemented AND automatically tested)
-Notebook system: folders (nested, pin, move with cycle protection, cascade delete with count warning), notebooks (create, covers color/photo, pin, duplicate, move, delete), pages (add after/at end/with template, duplicate, rename, bookmark, **ID-based delete with named confirmation and ≥1 page rule**, reorder, multi-select, move to another notebook), paper templates (blank, lined, grid, dotted, Cornell, graph, math grid, worksheet) with colors/spacing/size/margins/presets, changing paper never touches ink, autosave (debounced 0.7 s + flush on hide/leave), whole-library backup/restore, offline use after first load.
-Ink: pen / pencil / highlighter with pressure-shaped strokes, stroke eraser, partial eraser (logic), lasso (select, delete, undo), undo/redo across pages, Pencil draws while fingers/palm never do, persistent storage per page.
+## What changed this round
+**Fixes from your first iPad test**
+1. *Gestures:* root cause found in the code — every finger touch wider than 40 px was rejected as a "palm", and iPad fingers report wider than that. Contact size is now used only in the opt-in Strict mode. Added a movement threshold so a resting hand doesn't scroll, lost-event recovery, and an **input diagnostics overlay** (Settings → Palm and wrist rejection, or notebook ⋯ menu) that shows exactly what the iPad reports.
+2. *Tool clarity:* current-tool pill, name flashes on equip, **double-tap a tool for its specifications**.
+3. *Add page:* always a fresh blank page; a **+ below the newest page**; hold a page for its menu (Duplicate kept).
+4. *Palm rejection option:* Off / Standard / Strict (Settings and notebook ⋯ menu).
 
-## Implemented but not fully verified (`[~]`)
-- Everything that depends on real Pencil/iPad feel: latency, smoothness, pressure curve, tilt, zoom/pan inertia, double-tap zoom, pinch, laser pointer, lasso move/resize/rotate handles (math is unit-tested; the touch handling is not), eraser sizing, popover/menu behavior on touch.
-- PWA install, splash screens, status bar, safe areas, orientation changes, home-screen storage persistence.
-- Search, sort, favorites/recents screens, cover photo upload, page reorder via menu, settings (render-tested only by screenshots).
+**Blueprint area (1): Scribble-to-Erase + shapes / ruler / text / images**
+- Scribble-to-Erase, Shapes + hold-to-snap, Ruler, Text boxes, Pictures (details in FEATURE_CHECKLIST.md).
+- Pictures and covers are stored as raw bytes (a WebKit IndexedDB limitation with Blobs was found and avoided); older Blob covers still display.
+- One undo history now covers ink and objects. Database upgraded to v2 (new `objects` table); an upgrade test proves existing notebooks and ink survive. Backups are now format v2 and still accept v1 files.
 
-## Not started (still required — nothing is dropped)
-Phase 3 Scribble-to-Erase + handwriting→text + fonts; Phase 4 math engine, solutions, word problems, formula library, calculator, equation editor; Phase 5 handwritten-math recognition + math bubble; Phase 6 graphing + geometry; Phase 7 flashcards/quizzes/study guides/tutor; Phase 8 PDF/image import, annotate, export, page/notebook export, global handwriting search; Phase 9 polish/accessibility/perf. Also still open from Phase 2: shapes/straight lines/arrows/ruler, text boxes, image insertion, drag-to-reorder pages.
+## Not verified (needs your iPad)
+Pencil feel/latency, real finger contact sizes (the diagnostics overlay will show them), pinch/double-tap on hardware, palm behaviour with your hand, scribble feel on real handwriting (thresholds may need tuning), hold-to-snap timing, ruler dragging with a finger, text editing with the iPad keyboard, picture picker on iPad, PWA install and storage persistence.
 
-## Architecture
-- TypeScript + React + Vite; Dexie (IndexedDB); Zustand; vite-plugin-pwa (Workbox service worker, update prompt); perfect-freehand for stroke outlines. No backend, no accounts, no network needed after first load.
-- `src/core` pure rules (ported from the Swift package, same tests) · `src/notebook` templates/deletion/layout (pure) + screens · `src/db` schema, repository (all structural edits), backup · `src/ink` stroke model, geometry, history, store, renderer, camera, **viewport controller** · `src/library` home/library/settings/sheets · `src/ui` icons, menu, sheets.
-- Strokes are vector, stored in **page units**; ink lives in its own table (`ink`) apart from page rows, so paper edits can never touch handwriting.
-- The viewport is a custom camera (translate/scale on one "world" element). Only pages near the screen are mounted (memory on a 4 GB iPad). Paper is SVG (crisp at any zoom, no bitmap memory); ink is two canvases per page (highlighter under pen), re-rasterized when zoom settles, capped at 3.5 px per page unit.
-- Input routing: `pointerType` pen/mouse draw; touch navigates (1 finger pan with inertia, 2 fingers pinch, double-tap zoom); touches are ignored while/just after the pen is down and for large contacts. Optional "Draw with finger".
+## Architecture notes
+- `src/ink/` — stroke model, geometry, history/store (unified undo: ink patches + object commands), renderer, camera, **viewport controller** (pointer routing, palm filter, tools), `palm.ts`, `scribble.ts`, `grouping.ts`, `shapes.ts`, `ruler.ts`.
+- `src/notebook/` — notebook screen, page view, `ObjectLayer`/`ObjectBar` (text boxes, pictures), tool palette + specs, pages sidebar (hold menu, + button), diagnostics overlay.
+- `src/db/` — Dexie schema v2 (`objects`), repository (all structural edits), backup, `image.ts` (bytes ⇄ Blob).
+- Strokes are vector in page units; objects are positioned in page units and scale with the page.
 
 ## Honest limits of a web app (not PencilKit)
-No ink prediction or system latency tricks (expect somewhat more lag than PencilKit); no system tool palette or Scribble; Pencil tilt/azimuth availability in Safari is unverified; palm rejection is software-based; iOS has no File System Access API (backups go through the share sheet / Files); Safari may evict storage for sites not installed to the Home Screen — install it and keep backups. Handwriting/math recognition has no Apple Vision to lean on and will be built and trained by us (lower accuracy than Vision for plain text).
+No ink prediction (some extra lag vs PencilKit); no system tool palette or system Scribble (ours is custom); Pencil tilt in Safari unverified; palm rejection is software; iOS has no File System Access API (backups go through the share sheet/Files). Hand-written scribble detection is heuristic: a very neat zig-zag drawn over existing ink *is* a scribble, and rows of w/m written over existing ink could in theory look like one — it only erases when it actually crosses ink, always as one undoable step, and can be tuned or switched off in Settings.
 
 ## Known issues / follow-ups
-- No drag-to-reorder for pages yet (Move Up/Down in the page menu works).
-- Undo history is per session (not saved across reloads).
-- Pixel (partial) eraser has unit tests but no browser test yet.
-- Old native app on the iPad can be deleted whenever you like (its data was test data).
+- No drag-to-reorder for pages yet (Move Up/Down in the page menu works). Page thumbnails show ink but not text boxes/pictures yet.
+- Text boxes resize in width (height follows the text); rotation of objects isn't exposed yet.
+- WebKit browser tests occasionally need their retry under heavy load (a hang that passes on rerun) — not seen in logic tests.
+- Undo history is per session.
 
-## Next
-1. Deploy to GitHub Pages (enable Pages → Source: GitHub Actions once), install on the iPad, run the checklist in `SETUP_PWA.md`, report back.
-2. Fix whatever the iPad shows (expect tuning of latency/gestures), then Phase 3.
+## Next (waiting for approval)
+Please test on the iPad using `SETUP_PWA.md` §5 and tell me what works / what doesn't. After you approve, area **(2) Math engine + solver**.

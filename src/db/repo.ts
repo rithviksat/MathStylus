@@ -1,4 +1,4 @@
-import { db, type FolderRow, type NotebookRow, type PageRow } from "./db";
+import { db, type FolderRow, type NotebookRow, type ObjectRow, type PageRow, type StoredImage } from "./db";
 import { newId } from "../core/ids";
 import { canMoveFolder, cleanedName, copyName, insertAfter, moveItems } from "../core/rules";
 import { planPageDeletion, type PageDeletionResult } from "../notebook/pageDeletion";
@@ -10,7 +10,7 @@ import { PAGE_SIZES, STANDARD_INSETS, TEMPLATE_DEFAULT_SPACING, type TemplateKin
  */
 
 const now = () => Date.now();
-const tables = () => [db.folders, db.notebooks, db.pages, db.ink] as const;
+const tables = () => [db.folders, db.notebooks, db.pages, db.ink, db.objects] as const;
 
 // ───────────────────────── Folders ─────────────────────────
 
@@ -86,7 +86,7 @@ function newPageRow(notebookId: string, orderIndex: number, template: TemplateKi
   };
 }
 
-export async function createNotebook(input: { title: string; coverColorHex: string; coverImage?: Blob; template: TemplateKind; folderId: string | null }): Promise<NotebookRow> {
+export async function createNotebook(input: { title: string; coverColorHex: string; coverImage?: Blob | StoredImage; template: TemplateKind; folderId: string | null }): Promise<NotebookRow> {
   const nb: NotebookRow = {
     id: newId(),
     folderId: input.folderId,
@@ -130,6 +130,7 @@ export async function moveNotebook(id: string, folderId: string | null): Promise
 async function deleteNotebookInner(id: string): Promise<void> {
   const pageIds = (await db.pages.where("notebookId").equals(id).primaryKeys()) as string[];
   await db.ink.bulkDelete(pageIds);
+  await db.objects.where("pageId").anyOf(pageIds).delete();
   await db.pages.bulkDelete(pageIds);
   await db.notebooks.delete(id);
 }
@@ -166,6 +167,8 @@ async function clonePage(src: PageRow, notebookId: string, orderIndex: number): 
   await db.pages.add(copy);
   const ink = await db.ink.get(src.id);
   if (ink) await db.ink.put({ ...ink, pageId: copy.id, updatedAt: now() });
+  const objs = await db.objects.where("pageId").equals(src.id).toArray();
+  if (objs.length) await db.objects.bulkAdd(objs.map((o) => ({ ...o, id: newId(), pageId: copy.id, createdAt: now(), modifiedAt: now() })));
   return copy;
 }
 
@@ -222,6 +225,7 @@ export async function deletePages(notebookId: string, ids: ReadonlySet<string>, 
     const result = planPageDeletion(ordered.map((p) => p.id), ids, selected);
     if (!result.ok) return result;
     await db.ink.bulkDelete(result.plan.deletedIds);
+    await db.objects.where("pageId").anyOf(result.plan.deletedIds).delete();
     await db.pages.bulkDelete(result.plan.deletedIds);
     await applyOrder(notebookId, result.plan.survivorIds);
     await touchNotebook(notebookId);
@@ -294,4 +298,52 @@ export async function saveInk(pageId: string, data: string): Promise<void> {
 
 export async function loadInk(pageId: string): Promise<string | null> {
   return (await db.ink.get(pageId))?.data ?? null;
+}
+
+// ───────────────────────── Objects (text boxes, images) ─────────────────────────
+
+export async function objectsOf(pageId: string): Promise<ObjectRow[]> {
+  return (await db.objects.where("pageId").equals(pageId).toArray()).sort((a, b) => a.z - b.z);
+}
+
+export type NewObject = Omit<ObjectRow, "id" | "createdAt" | "modifiedAt" | "z" | "rotation"> & { rotation?: number };
+
+/** Adds an object on top of the others on its page. */
+export async function addObject(input: NewObject): Promise<ObjectRow> {
+  return db.transaction("rw", [db.pages, db.objects, db.notebooks], async () => {
+    const page = await db.pages.get(input.pageId);
+    if (!page) throw new Error("Page no longer exists");
+    const existing = await db.objects.where("pageId").equals(input.pageId).toArray();
+    const row: ObjectRow = { rotation: 0, ...input, id: newId(), z: existing.reduce((m, o) => Math.max(m, o.z), 0) + 1, createdAt: now(), modifiedAt: now() };
+    await db.objects.add(row);
+    await db.pages.update(input.pageId, { modifiedAt: now() });
+    await touchNotebook(page.notebookId);
+    return row;
+  });
+}
+
+/** Writes an object exactly as given (used by undo/redo to restore a previous state). Ignored if its page is gone. */
+export async function putObject(row: ObjectRow): Promise<void> {
+  if (!(await db.pages.get(row.pageId))) return;
+  await db.objects.put({ ...row, modifiedAt: now() });
+}
+
+export async function updateObject(id: string, patch: Partial<Omit<ObjectRow, "id" | "pageId" | "createdAt">>): Promise<void> {
+  const row = await db.objects.get(id);
+  if (!row) return;
+  await db.objects.update(id, { ...patch, modifiedAt: now() });
+  await db.pages.update(row.pageId, { modifiedAt: now() });
+}
+
+export async function deleteObjects(ids: readonly string[]): Promise<void> {
+  await db.objects.bulkDelete([...ids]);
+}
+
+export async function duplicateObject(id: string, offset = 18): Promise<ObjectRow | null> {
+  const src = await db.objects.get(id);
+  if (!src) return null;
+  const peers = await db.objects.where("pageId").equals(src.pageId).toArray();
+  const copy: ObjectRow = { ...src, id: newId(), x: src.x + offset, y: src.y + offset, z: peers.reduce((m, o) => Math.max(m, o.z), 0) + 1, createdAt: now(), modifiedAt: now() };
+  await db.objects.add(copy);
+  return copy;
 }

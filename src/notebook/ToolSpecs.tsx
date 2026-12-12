@@ -1,6 +1,8 @@
 import { useSettings } from "../app/settings";
 import { HIGHLIGHT_COLORS, INK_COLORS, useTool } from "../ink/toolState";
+import type { TextData } from "../db/db";
 import { SHAPE_LABELS, type ShapeKind } from "../ink/shapes";
+import { FONT_FAMILIES } from "./objectsUi";
 import { TOOL_META, toolTitle, useToolUi } from "../ink/toolUi";
 import type { InkTool } from "../ink/types";
 import { Icon } from "../ui/Icon";
@@ -112,6 +114,24 @@ export function ToolSpecs() {
             <input type="range" min={3} max={30} step={1} value={t.eraserSize} onChange={(e) => t.setEraser({ eraserSize: Number(e.target.value) })} aria-label="Eraser size" />
             <output>{t.eraserSize}</output>
           </label>
+        </>
+      )}
+
+      {t.tool === "text" && (
+        <>
+          <div className="spec-preview text-sample" style={{ fontFamily: FONT_FAMILIES[t.textStyle.fontKey].css, fontSize: Math.min(34, t.textStyle.fontSize), color: t.textStyle.color, fontWeight: t.textStyle.bold ? 700 : 400, fontStyle: t.textStyle.italic ? "italic" : "normal", textAlign: t.textStyle.align }}>The quick brown fox</div>
+          <label className="spec-slider"><span>Size</span>
+            <input type="range" min={8} max={96} step={1} value={t.textStyle.fontSize} onChange={(e) => t.setTextStyle({ fontSize: Number(e.target.value) })} aria-label="Text size" />
+            <output>{t.textStyle.fontSize}</output>
+          </label>
+          <div className="spec-row">
+            <select aria-label="Font" value={t.textStyle.fontKey} onChange={(e) => t.setTextStyle({ fontKey: e.target.value as TextData["fontKey"] })}>
+              {(Object.keys(FONT_FAMILIES) as TextData["fontKey"][]).map((k) => <option key={k} value={k}>{FONT_FAMILIES[k].label}</option>)}
+            </select>
+            <button className={`btn btn-secondary small${t.textStyle.bold ? " pressed" : ""}`} aria-pressed={t.textStyle.bold} onClick={() => t.setTextStyle({ bold: !t.textStyle.bold })}><b>B</b></button>
+            <button className={`btn btn-secondary small${t.textStyle.italic ? " pressed" : ""}`} aria-pressed={t.textStyle.italic} onClick={() => t.setTextStyle({ italic: !t.textStyle.italic })}><i>I</i></button>
+          </div>
+          <div className="spec-row"><Swatches colors={INK_COLORS} value={t.textStyle.color} onPick={(c) => t.setTextStyle({ color: c })} /></div>
         </>
       )}
 

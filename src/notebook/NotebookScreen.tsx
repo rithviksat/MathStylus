@@ -14,6 +14,11 @@ import { Icon } from "../ui/Icon";
 import { MenuButton } from "../ui/Menu";
 import { useUI } from "../ui/ui";
 import { DiagnosticsHud } from "./DiagnosticsHud";
+import { toStored } from "../db/image";
+import { prepareImage } from "../library/cover";
+import { ObjectBar } from "./ObjectBar";
+import { createObject } from "./objectOps";
+import { useObjects } from "./objectsUi";
 import { PageView } from "./PageView";
 import { RulerOverlay } from "./RulerOverlay";
 import { useRuler } from "../ink/ruler";
@@ -78,6 +83,12 @@ export function NotebookScreen({ id }: { id: string }) {
         onCurrentPage: (pid) => { setCurrentId(pid); try { localStorage.setItem(POS_KEY(id), pid); } catch { /* private mode */ } },
         onSelection: (info) => { setSel(info); if (!info) setColorOpen(false); },
         onScribbleErased: (count) => useUI.getState().showToast(`Erased ${count} stroke${count === 1 ? "" : "s"}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
+        onPlaceText: (pageId, x, y) => {
+          const ts = useTool.getState().textStyle;
+          void createObject(store, { pageId, kind: "text", x: Math.max(0, x - 8), y: Math.max(0, y - ts.fontSize * 0.7), w: 260, h: Math.round(ts.fontSize * 1.6), text: { text: "", ...ts } })
+            .then((row) => useObjects.getState().edit(row.id));
+        },
+        onTapEmpty: () => useObjects.getState().clear(),
         onShapeSnapped: (kind) => useUI.getState().showToast(`Snapped to ${kind}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
         onSettled: (zoom) => setQuality(zoom < 1.3 ? 1 : zoom < 2.2 ? 2 : zoom < 3.2 ? 3 : 4)
       }
@@ -116,8 +127,27 @@ export function NotebookScreen({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagesKey, ready]);
 
-  // Tool changes drop any lasso selection.
-  useEffect(() => { if (tool !== "lasso") ctrl.current?.clearSelection(); }, [tool]);
+  // Tool changes drop any lasso selection and any selected text box / picture.
+  useEffect(() => {
+    if (tool !== "lasso") ctrl.current?.clearSelection();
+    if (tool !== "select" && tool !== "text") useObjects.getState().clear();
+  }, [tool]);
+
+  /** Places a picture (shrunk to at most 1600 px) in the middle of the page you are looking at, ready to move or resize. */
+  const insertImage = async (file: File) => {
+    const target = list.find((p) => p.id === currentRef.current) ?? list[0];
+    if (!target) return;
+    try {
+      const img = await prepareImage(file, 1600);
+      const w = Math.min(target.width * 0.5, Math.max(img.width, 160)), h = (w * img.height) / img.width;
+      const row = await createObject(store, { pageId: target.id, kind: "image", x: (target.width - w) / 2, y: Math.max(36, (target.height - h) / 3), w, h, image: { data: await toStored(img.blob), naturalW: img.width, naturalH: img.height } });
+      useTool.getState().setTool("select");
+      useObjects.getState().select(row.id);
+    } catch (err) {
+      console.error("Picture insert failed:", (err as Error)?.name, (err as Error)?.message);
+      useUI.getState().showToast("Couldn’t read that picture");
+    }
+  };
 
   const undo = useCallback(() => { store.undo(); ctrl.current?.clearSelection(); }, [store]);
   const redo = useCallback(() => { store.redo(); ctrl.current?.clearSelection(); }, [store]);
@@ -250,7 +280,7 @@ export function NotebookScreen({ id }: { id: string }) {
         <div className="viewport-wrap">
           <div ref={host} className={`viewport tool-${tool}`}>
             <div ref={world} className="world">
-              {mountedPages.map(({ page, frame }) => <PageView key={page.id} page={page} frame={frame} store={store} quality={quality} dpr={dpr} />)}
+              {mountedPages.map(({ page, frame }) => <PageView key={page.id} page={page} frame={frame} store={store} quality={quality} dpr={dpr} tool={tool} />)}
             </div>
             <canvas ref={overlay} className="overlay" />
           </div>
@@ -267,8 +297,9 @@ export function NotebookScreen({ id }: { id: string }) {
           {tool === "lasso" && !sel && ctrl.current?.hasClipboard() && (
             <button className="paste-chip" onClick={() => ctrl.current?.pasteClipboard()}><Icon name="paste" size={18} />Paste</button>
           )}
+          <ObjectBar store={store} />
           <RulerOverlay />
-          <ToolPalette />
+          <ToolPalette onInsertImage={(f) => void insertImage(f)} />
           {showDiag && <DiagnosticsHud events={dbg} palm={PALM_LABELS[palmMode].name} />}
         </div>
       </div>

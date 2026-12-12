@@ -24,21 +24,33 @@ When you (or I) publish a new version, the app shows **"A new version of MathSty
 - Don't use "Clear History and Website Data" in Safari settings for this site — that erases the notebooks. Removing the Home Screen icon can also erase them: back up first.
 
 ## 5. What to test on the iPad (tell me what fails)
-**Pencil & canvas**
-- [ ] Open a notebook. Write with the Pencil — does it feel smooth? Rate latency 1–5. Does pressure change line thickness?
-- [ ] Rest your palm and fingers on the screen while writing: nothing should be drawn or scroll.
-- [ ] One finger scrolls the pages; two fingers pinch-zoom; double-tap zooms in/out. Does zoomed ink stay sharp?
-- [ ] Pen, pencil, highlighter, colors, size/opacity sliders; save a preset.
-- [ ] Eraser (whole stroke / part of stroke), undo, redo.
-- [ ] Lasso: circle some writing → move it, resize with a corner, rotate with the top handle, copy, duplicate, recolor, delete.
-- [ ] Laser pointer: trail fades, nothing is saved. Hand tool: Pencil drags the page.
-- [ ] Rotate the iPad: layout and ink positions stay right.
-**Notebooks**
-- [ ] Create folders/subfolders/notebooks; pin, move, duplicate, delete; cover color and cover photo.
-- [ ] Add pages, rename, bookmark, change paper, reorder (⋯ → Move Up/Down), move to another notebook.
-- [ ] **Delete a middle page, then page 1, then the last page: only the chosen page disappears and the others keep their writing.**
-- [ ] Close the app completely (swipe up) and reopen: everything is still there. Turn on airplane mode: still works.
-- [ ] Settings → Back Up produces a file in Files; Restore from it works.
+Open the app from the Home Screen icon. If you installed it earlier, close it completely and reopen it with internet so the "new version ready — Reload" banner appears, then tap **Reload**.
+
+**A. Gestures (the first bug)**
+- [ ] One finger drags the pages up and down (with a little momentum). Two fingers pinch-zoom. Double-tap with a finger zooms in, and again zooms out.
+- [ ] If anything still fails: Settings → **Palm and wrist rejection → Show input diagnostics** (or notebook ⋯ → Input diagnostics). Touch the page and send me a screenshot of the black box — it shows the finger size the iPad reports and whether each touch was accepted.
+- [ ] Palm rejection: while writing with the Pencil, rest your palm/fingers. Try **Standard**, then **Strict** and **Off** (Settings or notebook ⋯). Which one feels right?
+
+**B. Tools you can see**
+- [ ] Tap each tool: its **name flashes** and the pill in the top bar shows it.
+- [ ] **Double-tap** a tool: its options appear (size, color, opacity, preview, presets; eraser type; etc.).
+
+**C. Pages**
+- [ ] The dashed **Add page** button under the last page adds a blank page. The top-bar **+** adds a blank page after the current one.
+- [ ] **Hold** a page in the list: its menu appears with **Duplicate**.
+- [ ] Deleting a middle page, then page 1, removes only the page you chose.
+
+**D. New in this version**
+- [ ] **Scribble to erase:** write two words, then scribble back and forth over one. Only that word disappears; a toast offers **Undo**. Try a small scribble over just one letter. Try scribbling on empty paper (it should just stay as ink). Turn it off/tune it in Settings → Scribble to Erase or the Pen options.
+- [ ] **Shapes:** choose Shapes, double-tap it to pick line / arrow / rectangle / ellipse / triangle, then drag.
+- [ ] **Hold to snap:** with the pen, draw a rough circle or rectangle and keep the Pencil still for half a second before lifting — it becomes a clean shape (toast with Undo).
+- [ ] **Ruler:** tap the ruler button, drag the middle knob to move it, the end knobs to rotate it, then draw along its edge: the line is perfectly straight.
+- [ ] **Text:** choose Text, tap the page, type. Choose Select, tap the text box to move it, resize it with the bottom corners, and use the bar for size / bold / italic / font / color. Double-tap the box to edit it again.
+- [ ] **Pictures:** tap the picture button and choose a photo. Move and resize it. Undo / redo work for all of this together with your writing.
+
+**E. Safety**
+- [ ] Close the app completely and reopen it: everything is still there. Airplane mode: still works.
+- [ ] Settings → Back Up saves a file in Files; Restore from it works.
 
 ## For development on Windows
 ```

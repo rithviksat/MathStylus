@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { TextData } from "../db/db";
 import type { ShapeKind } from "./shapes";
 import type { ActiveTool, InkTool } from "./types";
 
@@ -14,6 +15,8 @@ export interface ToolState {
   highlighter: PenSettings;
   shape: PenSettings;
   shapeKind: ShapeKind;
+  /** Default look of new text boxes (follows whatever you last chose). */
+  textStyle: Omit<TextData, "text">;
   eraserMode: EraserMode;
   eraserSize: number; // page units (radius)
   laserColor: string;
@@ -23,6 +26,7 @@ export interface ToolState {
   setTool: (t: ActiveTool) => void;
   updateInk: (tool: InkTool | "shape", patch: Partial<PenSettings>) => void;
   setShapeKind: (kind: ShapeKind) => void;
+  setTextStyle: (patch: Partial<Omit<TextData, "text">>) => void;
   setEraser: (patch: Partial<Pick<ToolState, "eraserMode" | "eraserSize">>) => void;
   setLaser: (patch: Partial<Pick<ToolState, "laserColor" | "laserSize">>) => void;
   addRecentColor: (hex: string) => void;
@@ -43,6 +47,7 @@ export const useTool = create<ToolState>()(
       highlighter: { color: "#FFD43B", width: 16, opacity: 0.38 },
       shape: { color: "#1C1C1E", width: 2.2, opacity: 1 },
       shapeKind: "rectangle",
+      textStyle: { fontSize: 20, color: "#1C1C1E", bold: false, italic: false, align: "left", fontKey: "sans" },
       eraserMode: "stroke",
       eraserSize: 9,
       laserColor: "#FF3B30",
@@ -54,6 +59,7 @@ export const useTool = create<ToolState>()(
       setEraser: (patch) => set(patch),
       setLaser: (patch) => set(patch),
       setShapeKind: (kind) => set({ shapeKind: kind }),
+      setTextStyle: (patch) => set({ textStyle: { ...get().textStyle, ...patch } }),
       addRecentColor: (hex) => set({ recentColors: [hex, ...get().recentColors.filter((c) => c !== hex)].slice(0, 8) }),
       saveFavorite: (name, tool) => set({ favorites: [...get().favorites, { name, tool, settings: { ...get()[tool] } }].slice(-6) }),
       applyFavorite: (index) => {
