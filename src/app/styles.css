@@ -358,3 +358,14 @@ select { appearance: none; -webkit-appearance: none; height: 40px; padding: 0 34
 .spec-toggle small { color: var(--muted); font-size: 12.5px; }
 .settings-control output { min-width: 34px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .settings-control input[type="range"] { width: 180px; accent-color: var(--accent); }
+
+/* ───────────── Shapes, ruler ───────────── */
+.segmented.wrap { flex-wrap: wrap; }
+.segmented.wrap button { font-size: 13px; padding: 6px 10px; }
+.palette-tools { flex-wrap: wrap; }
+.palette-dock { width: min(640px, calc(100% - 24px)); }
+.ruler { position: absolute; left: 0; top: 0; z-index: 10; transform-origin: 50% 50%; pointer-events: none; border-radius: 8px; color: #3a3f4b; background: linear-gradient(180deg, rgba(255, 244, 196, .72), rgba(255, 233, 150, .72)); border: 1px solid rgba(120, 100, 20, .45); box-shadow: 0 6px 18px rgba(0, 0, 0, .18); }
+.ruler-ticks { position: absolute; left: 0; top: 0; pointer-events: none; }
+.ruler-angle { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); font-size: 12px; font-weight: 700; color: #6b5a12; pointer-events: none; }
+.ruler-knob { position: absolute; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #fff; border: 1.5px solid rgba(60, 60, 67, .35); color: #3a3f4b; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); touch-action: none; cursor: grab; }
+.ruler-rot { width: 32px; height: 32px; background: var(--accent); border-color: #fff; cursor: alias; }

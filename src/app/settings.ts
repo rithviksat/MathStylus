@@ -18,6 +18,8 @@ export interface Settings {
   palmRejection: PalmMode;
   /** Shows what the device reports for every touch/pen event (for troubleshooting gestures). */
   showDiagnostics: boolean;
+  /** Hold the Pencil still at the end of a rough shape to turn it into a clean one. */
+  holdToSnap: boolean;
   /** Scribble-to-Erase behavior. */
   scribble: ScribbleSettings;
   setScribble: (patch: Partial<ScribbleSettings>) => void;
@@ -36,6 +38,7 @@ export const useSettings = create<Settings>()(
       fingerDraws: false,
       palmRejection: "standard",
       showDiagnostics: false,
+      holdToSnap: true,
       scribble: DEFAULT_SCRIBBLE,
       setScribble: (patch) => set((st) => ({ scribble: { ...st.scribble, ...patch } })),
       set: (patch) => set(patch)

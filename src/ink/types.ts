@@ -9,6 +9,8 @@ export interface Stroke {
   opacity: number; // 0...1
   /** Flat [x, y, pressure, x, y, pressure, ...] */
   pts: number[];
+  /** Exact geometry (shapes): drawn without pen smoothing or pressure thinning. */
+  fixed?: boolean;
 }
 
 export interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
@@ -22,4 +24,4 @@ export interface PagePatch {
   added: { index: number; stroke: Stroke }[];
 }
 
-export type ActiveTool = InkTool | "eraser" | "lasso" | "laser" | "hand";
+export type ActiveTool = InkTool | "eraser" | "lasso" | "laser" | "hand" | "shape";

@@ -15,6 +15,8 @@ import { MenuButton } from "../ui/Menu";
 import { useUI } from "../ui/ui";
 import { DiagnosticsHud } from "./DiagnosticsHud";
 import { PageView } from "./PageView";
+import { RulerOverlay } from "./RulerOverlay";
+import { useRuler } from "../ink/ruler";
 import { PagesSidebar, type SidebarActions } from "./PagesSidebar";
 import { ToolPalette } from "./ToolPalette";
 import { TEMPLATE_KINDS, TEMPLATE_LABELS } from "./templates";
@@ -68,12 +70,15 @@ export function NotebookScreen({ id }: { id: string }) {
       getFingerDraws: () => useSettings.getState().fingerDraws,
       getPalmMode: () => useSettings.getState().palmRejection,
       getScribble: () => useSettings.getState().scribble,
+      getRuler: () => { const r = useRuler.getState(); return r.visible ? r.state : null; },
+      getHoldToSnap: () => useSettings.getState().holdToSnap,
       onDebug: (d) => { if (useSettings.getState().showDiagnostics) setDbg((prev) => [d, ...prev].slice(0, 12)); },
       callbacks: {
         onVisible: (layout, range) => setMounted({ frames: layout.frames, range }),
         onCurrentPage: (pid) => { setCurrentId(pid); try { localStorage.setItem(POS_KEY(id), pid); } catch { /* private mode */ } },
         onSelection: (info) => { setSel(info); if (!info) setColorOpen(false); },
         onScribbleErased: (count) => useUI.getState().showToast(`Erased ${count} stroke${count === 1 ? "" : "s"}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
+        onShapeSnapped: (kind) => useUI.getState().showToast(`Snapped to ${kind}`, { label: "Undo", run: () => { store.undo(); ctrl.current?.clearSelection(); } }),
         onSettled: (zoom) => setQuality(zoom < 1.3 ? 1 : zoom < 2.2 ? 2 : zoom < 3.2 ? 3 : 4)
       }
     });
@@ -262,6 +267,7 @@ export function NotebookScreen({ id }: { id: string }) {
           {tool === "lasso" && !sel && ctrl.current?.hasClipboard() && (
             <button className="paste-chip" onClick={() => ctrl.current?.pasteClipboard()}><Icon name="paste" size={18} />Paste</button>
           )}
+          <RulerOverlay />
           <ToolPalette />
           {showDiag && <DiagnosticsHud events={dbg} palm={PALM_LABELS[palmMode].name} />}
         </div>

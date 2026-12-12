@@ -2,17 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { useTool } from "../ink/toolState";
 import { TOOL_META, toolTitle, useToolUi } from "../ink/toolUi";
 import type { ActiveTool } from "../ink/types";
+import { useRuler } from "../ink/ruler";
 import { DoubleTapDetector } from "../ui/doubleTap";
 import { Icon } from "../ui/Icon";
 import { ToolSpecs } from "./ToolSpecs";
 
-const ORDER: ActiveTool[] = ["pen", "pencil", "highlighter", "eraser", "lasso", "laser", "hand"];
+const ORDER: ActiveTool[] = ["pen", "pencil", "highlighter", "eraser", "lasso", "shape", "laser", "hand"];
 
 export function ToolPalette() {
   const tool = useTool((s) => s.tool);
   const setTool = useTool((s) => s.setTool);
   const { specsOpen, flash, openSpecs, closeSpecs, flashTool } = useToolUi();
   const [collapsed, setCollapsed] = useState(false);
+  const rulerOn = useRuler((s) => s.visible);
+  const toggleRuler = useRuler((s) => s.toggle);
   const taps = useRef(new DoubleTapDetector(350, 28));
   const dock = useRef<HTMLDivElement>(null);
 
@@ -77,6 +80,7 @@ export function ToolPalette() {
               );
             })}
             <span className="palette-sep" />
+            <button className={`palette-tool${rulerOn ? " on" : ""}`} aria-label="Ruler" aria-pressed={rulerOn} title="Ruler: draw along its edge for straight lines" onClick={toggleRuler}><Icon name="ruler" size={22} /></button>
             <button className="palette-tool" aria-label="Hide tools" onClick={() => { closeSpecs(); setCollapsed(true); }}><Icon name="chevronDown" size={20} /></button>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { ShapeKind } from "./shapes";
 import type { ActiveTool, InkTool } from "./types";
 
 export interface PenSettings { color: string; width: number; opacity: number }
@@ -11,6 +12,8 @@ export interface ToolState {
   pen: PenSettings;
   pencil: PenSettings;
   highlighter: PenSettings;
+  shape: PenSettings;
+  shapeKind: ShapeKind;
   eraserMode: EraserMode;
   eraserSize: number; // page units (radius)
   laserColor: string;
@@ -18,7 +21,8 @@ export interface ToolState {
   recentColors: string[];
   favorites: { name: string; tool: InkTool; settings: PenSettings }[];
   setTool: (t: ActiveTool) => void;
-  updateInk: (tool: InkTool, patch: Partial<PenSettings>) => void;
+  updateInk: (tool: InkTool | "shape", patch: Partial<PenSettings>) => void;
+  setShapeKind: (kind: ShapeKind) => void;
   setEraser: (patch: Partial<Pick<ToolState, "eraserMode" | "eraserSize">>) => void;
   setLaser: (patch: Partial<Pick<ToolState, "laserColor" | "laserSize">>) => void;
   addRecentColor: (hex: string) => void;
@@ -37,6 +41,8 @@ export const useTool = create<ToolState>()(
       pen: { color: "#1C1C1E", width: 2.2, opacity: 1 },
       pencil: { color: "#495057", width: 1.6, opacity: 0.85 },
       highlighter: { color: "#FFD43B", width: 16, opacity: 0.38 },
+      shape: { color: "#1C1C1E", width: 2.2, opacity: 1 },
+      shapeKind: "rectangle",
       eraserMode: "stroke",
       eraserSize: 9,
       laserColor: "#FF3B30",
@@ -47,6 +53,7 @@ export const useTool = create<ToolState>()(
       updateInk: (tool, patch) => set({ [tool]: { ...get()[tool], ...patch } } as Partial<ToolState>),
       setEraser: (patch) => set(patch),
       setLaser: (patch) => set(patch),
+      setShapeKind: (kind) => set({ shapeKind: kind }),
       addRecentColor: (hex) => set({ recentColors: [hex, ...get().recentColors.filter((c) => c !== hex)].slice(0, 8) }),
       saveFavorite: (name, tool) => set({ favorites: [...get().favorites, { name, tool, settings: { ...get()[tool] } }].slice(-6) }),
       applyFavorite: (index) => {

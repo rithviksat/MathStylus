@@ -24,14 +24,14 @@ export function hasFlatPressure(pts: readonly number[]): boolean {
   return true;
 }
 
-export function outlinePolygon(tool: Stroke["tool"], width: number, pts: readonly number[], complete: boolean): number[][] {
-  const st = STYLE[tool];
+export function outlinePolygon(tool: Stroke["tool"], width: number, pts: readonly number[], complete: boolean, fixed = false): number[][] {
+  const st = fixed ? { thinning: 0, smoothing: 0, streamline: 0 } : STYLE[tool];
   return getStroke(toPoints(pts), {
     size: width,
     thinning: st.thinning,
     smoothing: st.smoothing,
     streamline: st.streamline,
-    simulatePressure: hasFlatPressure(pts) && tool !== "highlighter",
+    simulatePressure: !fixed && hasFlatPressure(pts) && tool !== "highlighter",
     last: complete
   });
 }
@@ -57,7 +57,7 @@ export function polygonToPath(poly: number[][], offsetX = 0, offsetY = 0, scale 
 export function strokePath(s: Stroke): Path2D {
   let p = pathCache.get(s);
   if (!p) {
-    p = polygonToPath(outlinePolygon(s.tool, s.width, s.pts, true));
+    p = polygonToPath(outlinePolygon(s.tool, s.width, s.pts, true, s.fixed === true));
     pathCache.set(s, p);
   }
   return p;

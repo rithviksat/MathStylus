@@ -6,6 +6,8 @@ import {
 } from "./geometry";
 import { addStrokes, removeStrokes, replaceStrokes } from "./history";
 import { PalmFilter, type PalmMode } from "./palm";
+import { projectOnSnap, rulerSnapAt, type RulerSnap, type RulerState } from "./ruler";
+import { densify, fitShape, shapePolylines, type P as ShapePt, type ShapeKind } from "./shapes";
 import { analyzeScribble, findScribbleTargets, type ScribbleSettings } from "./scribble";
 import { outlinePolygon, polygonToPath } from "./render";
 import type { InkStore } from "./store";
@@ -22,6 +24,8 @@ export interface ViewportCallbacks {
   onInkActivity?(): void;
   /** A scribble just erased `count` strokes (already one undo step). */
   onScribbleErased?(count: number): void;
+  /** Hold-to-snap replaced a rough stroke with a clean shape (one undo step). */
+  onShapeSnapped?(kind: string): void;
 }
 
 export interface ViewportOptions {
@@ -34,6 +38,8 @@ export interface ViewportOptions {
   getFingerDraws: () => boolean;
   getPalmMode: () => PalmMode;
   getScribble: () => ScribbleSettings;
+  getRuler: () => RulerState | null;
+  getHoldToSnap: () => boolean;
   /** Optional input diagnostics: what the device really reports, and why a touch was accepted or ignored. */
   onDebug?: (d: DebugEvent) => void;
   callbacks: ViewportCallbacks;
@@ -52,7 +58,14 @@ export interface DebugEvent {
   zoom: number;
 }
 
-interface LiveStroke { frame: PageFrame; pts: number[]; tool: "pen" | "pencil" | "highlighter"; color: string; width: number; opacity: number }
+interface LiveStroke {
+  frame: PageFrame; pts: number[]; tool: "pen" | "pencil" | "highlighter"; color: string; width: number; opacity: number;
+  /** Where the pen last moved noticeably (page units) and when; used to detect "hold still" for shape snapping. */
+  hold: { x: number; y: number; t: number };
+  /** If the stroke started along the ruler edge, every point is projected onto it. */
+  snap: RulerSnap | null;
+}
+interface LiveShape { frame: PageFrame; kind: ShapeKind; a: ShapePt; b: ShapePt; color: string; width: number; opacity: number }
 interface Selection { pageId: string; ids: string[]; originals: Stroke[]; bounds: Bounds }
 type Drag =
   | { kind: "move"; startX: number; startY: number }
@@ -96,6 +109,7 @@ export class NotebookViewport {
 
   // tool state
   private live: LiveStroke | null = null;
+  private liveShape: LiveShape | null = null;
   private eraserAt: { x: number; y: number } | null = null;
   private eraserLast: { frame: PageFrame; x: number; y: number } | null = null;
   private lassoPts: number[] | null = null; // screen px
@@ -499,11 +513,23 @@ export class NotebookViewport {
       case "lasso":
         this.beginLasso(p);
         break;
+      case "shape": {
+        const frame = this.frameAtScreen(p.x, p.y);
+        if (!frame) { this.activeInk = null; return; }
+        const q = this.toPage(frame, p.x, p.y);
+        this.liveShape = { frame, kind: t.shapeKind, a: q, b: q, color: t.shape.color, width: t.shape.width, opacity: t.shape.opacity };
+        void this.o.store.ensureLoaded(frame.id);
+        break;
+      }
       default: {
         const frame = this.frameAtScreen(p.x, p.y);
         if (!frame) { this.activeInk = null; return; }
         const s = t[t.tool];
-        this.live = { frame, pts: [], tool: t.tool, color: s.color, width: s.width, opacity: s.opacity };
+        const ruler = this.o.getRuler();
+        this.live = {
+          frame, pts: [], tool: t.tool, color: s.color, width: s.width, opacity: s.opacity,
+          hold: { x: 0, y: 0, t: performance.now() }, snap: ruler ? rulerSnapAt(ruler, p) : null
+        };
         void this.o.store.ensureLoaded(frame.id);
         this.addPoint(e, p);
       }
@@ -524,6 +550,9 @@ export class NotebookViewport {
       this.eraserAt = p;
     } else if (t === "lasso") {
       this.moveLasso(p);
+    } else if (t === "shape") {
+      const sh = this.liveShape;
+      if (sh) sh.b = this.toPage(sh.frame, p.x, p.y);
     } else if (this.live) {
       this.addPoint(e, p);
     }
@@ -535,6 +564,7 @@ export class NotebookViewport {
     if (t === "laser") { this.laserDown = false; return; }
     if (t === "eraser") { this.o.store.endGroup(); this.eraserLast = null; this.eraserAt = null; return; }
     if (t === "lasso") { this.endLasso(p); return; }
+    if (t === "shape") { this.finishShape(); return; }
     this.finishStroke();
   }
 
@@ -543,7 +573,7 @@ export class NotebookViewport {
     const t = this.o.getTool().tool;
     if (t === "eraser") this.o.store.endGroup();
     if (t === "lasso" && this.drag) this.o.store.endGroup();
-    this.live = null; this.lassoPts = null; this.drag = null; this.laserDown = false; this.eraserAt = null;
+    this.live = null; this.liveShape = null; this.lassoPts = null; this.drag = null; this.laserDown = false; this.eraserAt = null;
     this.activeInk = null;
     this.requestFrame();
   }
@@ -553,11 +583,14 @@ export class NotebookViewport {
   private addPoint(e: PointerEvent, p: { x: number; y: number }): void {
     const live = this.live;
     if (!live) return;
-    const pt = this.toPage(live.frame, p.x, p.y);
+    const sp = live.snap ? projectOnSnap(live.snap, p) : p;
+    const pt = this.toPage(live.frame, sp.x, sp.y);
     const n = live.pts.length;
     if (n >= 3 && Math.hypot(pt.x - live.pts[n - 3]!, pt.y - live.pts[n - 2]!) < 0.12) return;
     const pressure = e.pointerType === "pen" ? (e.pressure > 0 ? e.pressure : 0.5) : 0.5;
     live.pts.push(pt.x, pt.y, Math.round(pressure * 100) / 100);
+    // "Holding still" = staying within a few units of where we last noticeably moved.
+    if (n === 0 || Math.hypot(pt.x - live.hold.x, pt.y - live.hold.y) > 3) live.hold = { x: pt.x, y: pt.y, t: performance.now() };
   }
 
   private finishStroke(): void {
@@ -571,8 +604,38 @@ export class NotebookViewport {
     if (stroke.pts.length === 3) stroke.pts.push(stroke.pts[0]! + 0.01, stroke.pts[1]!, stroke.pts[2]!); // tap = dot
     const store = this.o.store;
     if (this.tryScribbleErase(live, store)) return;
+    if (this.trySnapToShape(live, store)) return;
     store.commit([addStrokes(live.frame.id, store.strokes(live.frame.id), [stroke])]);
     useRecent(live.color);
+  }
+
+  /** Hold the pen still at the end of a rough shape and it becomes a clean line / ellipse / rectangle / triangle. */
+  private trySnapToShape(live: LiveStroke, store: InkStore): boolean {
+    if (!this.o.getHoldToSnap() || live.snap) return false;
+    if (performance.now() - live.hold.t < 550 || live.pts.length < 24) return false;
+    const fit = fitShape(live.pts);
+    if (!fit) return false;
+    const strokes = fit.polylines.map((poly) => this.shapeStroke(densify(poly, 6), live.tool, live.color, live.width, live.opacity));
+    store.commit([addStrokes(live.frame.id, store.strokes(live.frame.id), strokes)]);
+    this.o.callbacks.onShapeSnapped?.(fit.kind);
+    return true;
+  }
+
+  private shapeStroke(poly: ShapePt[], tool: Stroke["tool"], color: string, width: number, opacity: number): Stroke {
+    return {
+      id: newId(), tool, color, width, opacity, fixed: true,
+      pts: poly.flatMap((q) => [Math.round(q.x * 10) / 10, Math.round(q.y * 10) / 10, 0.5])
+    };
+  }
+
+  private finishShape(): void {
+    const sh = this.liveShape;
+    this.liveShape = null;
+    if (!sh || Math.hypot(sh.b.x - sh.a.x, sh.b.y - sh.a.y) < 3) return;
+    const strokes = shapePolylines(sh.kind, sh.a, sh.b).map((poly) => this.shapeStroke(densify(poly, 6), "pen", sh.color, sh.width, sh.opacity));
+    const store = this.o.store;
+    store.commit([addStrokes(sh.frame.id, store.strokes(sh.frame.id), strokes)]);
+    useRecent(sh.color);
   }
 
   /**
@@ -837,6 +900,22 @@ export class NotebookViewport {
       ctx.globalAlpha = live.opacity;
       ctx.fillStyle = live.color;
       ctx.fill(path);
+      ctx.restore();
+    }
+
+    // live shape preview
+    const sh = this.liveShape;
+    if (sh) {
+      const f = sh.frame, z = this.cam.zoom, sc = f.scale * z;
+      ctx.save();
+      ctx.translate(f.x * z + this.cam.tx, f.y * z + this.cam.ty);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = sh.opacity;
+      ctx.fillStyle = sh.color;
+      for (const poly of shapePolylines(sh.kind, sh.a, sh.b)) {
+        const flat = poly.flatMap((q) => [q.x, q.y, 0.5]);
+        ctx.fill(polygonToPath(outlinePolygon("pen", sh.width, flat, true, true), 0, 0, 1));
+      }
       ctx.restore();
     }
 

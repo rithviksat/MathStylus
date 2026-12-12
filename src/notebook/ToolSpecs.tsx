@@ -1,5 +1,6 @@
 import { useSettings } from "../app/settings";
 import { HIGHLIGHT_COLORS, INK_COLORS, useTool } from "../ink/toolState";
+import { SHAPE_LABELS, type ShapeKind } from "../ink/shapes";
 import { TOOL_META, toolTitle, useToolUi } from "../ink/toolUi";
 import type { InkTool } from "../ink/types";
 import { Icon } from "../ui/Icon";
@@ -31,11 +32,14 @@ export function ToolSpecs() {
   const t = useTool();
   const close = useToolUi((s) => s.closeSpecs);
   const meta = TOOL_META[t.tool];
-  const isInk = t.tool === "pen" || t.tool === "pencil" || t.tool === "highlighter";
-  const ink = isInk ? t[t.tool as InkTool] : null;
-  const tool = t.tool as InkTool;
+  const isInk = t.tool === "pen" || t.tool === "pencil" || t.tool === "highlighter" || t.tool === "shape";
+  const isShape = t.tool === "shape";
+  const ink = isInk ? t[t.tool as InkTool | "shape"] : null;
+  const tool = t.tool as InkTool | "shape";
   const scribble = useSettings((s) => s.scribble);
   const setScribble = useSettings((s) => s.setScribble);
+  const holdToSnap = useSettings((s) => s.holdToSnap);
+  const setSettings = useSettings((s) => s.set);
 
   return (
     <section className="tool-specs" role="dialog" aria-label={`${meta.name} options`}>
@@ -48,6 +52,15 @@ export function ToolSpecs() {
       {isInk && ink && (
         <>
           <Preview color={ink.color} width={ink.width} opacity={ink.opacity} highlighter={t.tool === "highlighter"} />
+          {isShape && (
+            <div className="spec-row" role="radiogroup" aria-label="Shape">
+              <div className="segmented wrap">
+                {(Object.keys(SHAPE_LABELS) as ShapeKind[]).map((k) => (
+                  <button key={k} role="radio" aria-checked={t.shapeKind === k} className={t.shapeKind === k ? "on" : ""} onClick={() => t.setShapeKind(k)}>{SHAPE_LABELS[k]}</button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="spec-row">
             <Swatches colors={t.tool === "highlighter" ? HIGHLIGHT_COLORS : INK_COLORS} value={ink.color} onPick={(c) => t.updateInk(tool, { color: c })} />
             <label className="dot custom" aria-label="Custom color"><input type="color" value={ink.color} onChange={(e) => t.updateInk(tool, { color: e.target.value.toUpperCase() })} /></label>
@@ -63,21 +76,27 @@ export function ToolSpecs() {
             <input type="range" min={0.15} max={1} step={0.05} value={ink.opacity} onChange={(e) => t.updateInk(tool, { opacity: Number(e.target.value) })} aria-label="Opacity" />
             <output>{Math.round(ink.opacity * 100)}%</output>
           </label>
-          {t.tool !== "highlighter" && (
+          {!isShape && (
+            <label className="spec-toggle">
+              <span><strong>Hold to snap shapes</strong><small>Hold still after drawing a rough shape to clean it up.</small></span>
+              <span className="switch"><input type="checkbox" role="switch" aria-label="Hold to snap shapes" checked={holdToSnap} onChange={(e) => setSettings({ holdToSnap: e.target.checked })} /><span /></span>
+            </label>
+          )}
+          {t.tool !== "highlighter" && !isShape && (
             <label className="spec-toggle">
               <span><strong>Scribble to erase</strong><small>Scribble over writing to erase it. Settings has more options.</small></span>
               <span className="switch"><input type="checkbox" role="switch" aria-label="Scribble to erase" checked={scribble.enabled} onChange={(e) => setScribble({ enabled: e.target.checked })} /><span /></span>
             </label>
           )}
-          <div className="spec-row">
+          {!isShape && <div className="spec-row">
             <span className="spec-label">Presets</span>
             {t.favorites.map((f, i) => (
               <button key={i} className="fav" title={`${f.name} — tap to use, touch and hold to remove`} onClick={() => t.applyFavorite(i)} onContextMenu={(e) => { e.preventDefault(); t.removeFavorite(i); }}>
                 <i style={{ background: f.settings.color, width: Math.max(4, Math.min(14, f.settings.width * 1.6)), height: Math.max(4, Math.min(14, f.settings.width * 1.6)) }} />
               </button>
             ))}
-            <button className="btn btn-secondary small" onClick={() => t.saveFavorite(`${meta.name} ${t.favorites.length + 1}`, tool)}><Icon name="star" size={14} />Save preset</button>
-          </div>
+            <button className="btn btn-secondary small" onClick={() => t.saveFavorite(`${meta.name} ${t.favorites.length + 1}`, tool as InkTool)}><Icon name="star" size={14} />Save preset</button>
+          </div>}
         </>
       )}
 

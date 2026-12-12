@@ -45,7 +45,11 @@ const PATHS = {
   paste: "M9 4h6v3H9zM7 5.5H5v15h14v-15h-2",
   palette: "M12 3a9 9 0 100 18c1.5 0 2-1 1.5-2s0-2.5 1.5-2.5H17a4 4 0 004-4c0-5-4-9.5-9-9.5z" + c(7.5, 11, 1) + c(10, 7, 1) + c(15, 7.5, 1),
   pageAdd: "M6 3h9l4 4v14H6zM15 3v4h4M12.5 11v6M9.5 14h6",
-  duplicate: "M8 8h12v12H8zM4 16V4h12"
+  duplicate: "M8 8h12v12H8zM4 16V4h12",
+  shapes: "M3.5 3.5h9v9h-9zM17 9.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM8 21l3.5-6 3.5 6z",
+  ruler: "M3 15l12-12 6 6L9 21zM8 8l2 2M11 5l2 2M5 11l2 2M14 14l2 2M17 11l2 2M11 17l2 2",
+  text: "M5 6V4h14v2M12 4v16M9 20h6",
+  cursor: "M5 3l14 7-6 2-2 6z"
 } as const;
 
 export type IconName = keyof typeof PATHS;
