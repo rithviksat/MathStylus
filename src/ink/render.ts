@@ -6,9 +6,10 @@ const pathCache = new WeakMap<Stroke, Path2D>();
 interface StyleParams { thinning: number; smoothing: number; streamline: number }
 
 const STYLE: Record<Stroke["tool"], StyleParams> = {
-  pen: { thinning: 0.55, smoothing: 0.6, streamline: 0.45 },
-  pencil: { thinning: 0.35, smoothing: 0.5, streamline: 0.35 },
-  highlighter: { thinning: 0, smoothing: 0.65, streamline: 0.5 }
+  // Smoothing of positions/pressure happens in ink/stabilize.ts; these keep the outline itself calm.
+  pen: { thinning: 0.42, smoothing: 0.75, streamline: 0.3 },
+  pencil: { thinning: 0.3, smoothing: 0.65, streamline: 0.3 },
+  highlighter: { thinning: 0, smoothing: 0.7, streamline: 0.35 }
 };
 
 function toPoints(pts: readonly number[]): number[][] {

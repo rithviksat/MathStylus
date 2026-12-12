@@ -7,6 +7,7 @@ import {
 import { addStrokes, removeStrokes, replaceStrokes } from "./history";
 import { PalmFilter, type PalmMode } from "./palm";
 import { useView } from "./viewStore";
+import { StrokeStabilizer, type Sample } from "./stabilize";
 import { projectOnSnap, rulerSnapAt, type RulerSnap, type RulerState } from "./ruler";
 import { densify, fitShape, shapePolylines, type P as ShapePt, type ShapeKind } from "./shapes";
 import { analyzeScribble, findScribbleTargets, type ScribbleSettings } from "./scribble";
@@ -45,6 +46,8 @@ export interface ViewportOptions {
   getScribble: () => ScribbleSettings;
   getRuler: () => RulerState | null;
   getHoldToSnap: () => boolean;
+  /** Stroke smoothing 0..1 (0 = raw pen samples). */
+  getStabilization: () => number;
   /** Optional input diagnostics: what the device really reports, and why a touch was accepted or ignored. */
   onDebug?: (d: DebugEvent) => void;
   callbacks: ViewportCallbacks;
@@ -69,6 +72,11 @@ interface LiveStroke {
   hold: { x: number; y: number; t: number };
   /** If the stroke started along the ruler edge, every point is projected onto it. */
   snap: RulerSnap | null;
+  /** Smooths the raw Pencil samples (null = off, or ruler-straightened). */
+  stab: StrokeStabilizer | null;
+  rawLast: Sample | null;
+  /** The pen's own samples (flat x,y,p), untouched by smoothing. Scribble detection reads these: smoothing would round off the sharp turns that make a scribble. */
+  raw: number[];
 }
 interface LiveShape { frame: PageFrame; kind: ShapeKind; a: ShapePt; b: ShapePt; color: string; width: number; opacity: number }
 interface Selection { pageId: string; ids: string[]; originals: Stroke[]; bounds: Bounds }
@@ -606,8 +614,10 @@ export class NotebookViewport {
         const ruler = this.o.getRuler();
         this.live = {
           frame, pts: [], tool: t.tool, color: s.color, width: s.width, opacity: s.opacity,
-          hold: { x: 0, y: 0, t: performance.now() }, snap: ruler ? rulerSnapAt(ruler, p) : null
+          hold: { x: 0, y: 0, t: performance.now() }, snap: ruler ? rulerSnapAt(ruler, p) : null, stab: null, rawLast: null, raw: []
         };
+        const strength = this.o.getStabilization();
+        if (strength > 0 && !this.live.snap) this.live.stab = new StrokeStabilizer(strength);
         void this.o.store.ensureLoaded(frame.id);
         this.addPoint(e, p);
       }
@@ -678,9 +688,15 @@ export class NotebookViewport {
     const sp = live.snap ? projectOnSnap(live.snap, p) : p;
     const pt = this.toPage(live.frame, sp.x, sp.y);
     const n = live.pts.length;
-    if (n >= 3 && Math.hypot(pt.x - live.pts[n - 3]!, pt.y - live.pts[n - 2]!) < 0.12) return;
     const pressure = e.pointerType === "pen" ? (e.pressure > 0 ? e.pressure : 0.5) : 0.5;
-    live.pts.push(pt.x, pt.y, Math.round(pressure * 100) / 100);
+    const raw: Sample = { x: pt.x, y: pt.y, p: pressure, t: e.timeStamp };
+    const out = live.stab ? live.stab.add(raw) : raw;
+    live.rawLast = raw;
+    const rn = live.raw.length;
+    if (rn < 3 || Math.hypot(raw.x - live.raw[rn - 3]!, raw.y - live.raw[rn - 2]!) >= 0.12) live.raw.push(raw.x, raw.y, raw.p);
+    const m = live.pts.length;
+    if (m >= 3 && Math.hypot(out.x - live.pts[m - 3]!, out.y - live.pts[m - 2]!) < 0.12) return;
+    live.pts.push(out.x, out.y, Math.round(out.p * 100) / 100);
     // "Holding still" = staying within a few units of where we last noticeably moved.
     if (n === 0 || Math.hypot(pt.x - live.hold.x, pt.y - live.hold.y) > 3) live.hold = { x: pt.x, y: pt.y, t: performance.now() };
   }
@@ -689,6 +705,8 @@ export class NotebookViewport {
     const live = this.live;
     this.live = null;
     if (!live || live.pts.length < 3) return;
+    // Glide the smoothed line onto the exact point where the pen lifted (no lag at the end of a stroke).
+    if (live.stab && live.rawLast) for (const q of live.stab.finish(live.rawLast)) live.pts.push(q.x, q.y, Math.round(q.p * 100) / 100);
     const stroke: Stroke = {
       id: newId(), tool: live.tool, color: live.color, width: live.width, opacity: live.opacity,
       pts: live.pts.map((n, i) => (i % 3 === 2 ? Math.round(n * 100) / 100 : Math.round(n * 10) / 10))
@@ -737,11 +755,11 @@ export class NotebookViewport {
    */
   private tryScribbleErase(live: LiveStroke, store: InkStore): boolean {
     const sc = this.o.getScribble();
-    if (!sc.enabled || live.tool === "highlighter" || live.pts.length < 24) return false;
-    const analysis = analyzeScribble(live.pts, sc);
+    if (!sc.enabled || live.tool === "highlighter" || live.raw.length < 24) return false;
+    const analysis = analyzeScribble(live.raw, sc);
     if (!analysis.isScribble) return false;
     const strokes = store.strokes(live.frame.id);
-    const targets = findScribbleTargets(live.pts, strokes, sc, analysis.bounds);
+    const targets = findScribbleTargets(live.raw, strokes, sc, analysis.bounds);
     if (targets.ids.size === 0) return false;
     store.commit([removeStrokes(live.frame.id, strokes, targets.ids)]);
     this.o.callbacks.onScribbleErased?.(targets.ids.size);
@@ -982,7 +1000,7 @@ export class NotebookViewport {
     // live stroke
     const live = this.live;
     if (live && live.pts.length >= 3) {
-      const poly = outlinePolygon(live.tool, live.width, live.pts, false);
+      const poly = outlinePolygon(live.tool, live.width, live.pts, true);
       const f = live.frame, z = this.cam.zoom;
       const sc = f.scale * z;
       const path = polygonToPath(poly, 0, 0, 1);

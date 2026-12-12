@@ -41,6 +41,7 @@ export function ToolSpecs() {
   const scribble = useSettings((s) => s.scribble);
   const setScribble = useSettings((s) => s.setScribble);
   const holdToSnap = useSettings((s) => s.holdToSnap);
+  const stabilization = useSettings((s) => s.stabilization);
   const setSettings = useSettings((s) => s.set);
 
   return (
@@ -78,6 +79,12 @@ export function ToolSpecs() {
             <input type="range" min={0.15} max={1} step={0.05} value={ink.opacity} onChange={(e) => t.updateInk(tool, { opacity: Number(e.target.value) })} aria-label="Opacity" />
             <output>{Math.round(ink.opacity * 100)}%</output>
           </label>
+          {!isShape && (
+            <label className="spec-slider"><span>Smoothing</span>
+              <input type="range" min={0} max={1} step={0.05} value={stabilization} onChange={(e) => setSettings({ stabilization: Number(e.target.value) })} aria-label="Stroke smoothing" />
+              <output>{Math.round(stabilization * 100)}%</output>
+            </label>
+          )}
           {!isShape && (
             <label className="spec-toggle">
               <span><strong>Hold to snap shapes</strong><small>Hold still after drawing a rough shape to clean it up.</small></span>

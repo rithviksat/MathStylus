@@ -77,6 +77,13 @@ export function SettingsScreen() {
           </Row>
         </Group>
 
+        <Group title="Stroke smoothing">
+          <Row label="Smoothing" hint="Steadies your handwriting so lines come out smooth instead of bumpy. Higher = smoother (and a touch more lag). 0 = exactly what the Pencil reports.">
+            <input type="range" min={0} max={1} step={0.05} value={s.stabilization} aria-label="Stroke smoothing" onChange={(e) => s.set({ stabilization: Number(e.target.value) })} />
+            <output>{Math.round(s.stabilization * 100)}%</output>
+          </Row>
+        </Group>
+
         <Group title="Shapes and ruler">
           <Row label="Hold to snap shapes" hint="Draw a rough circle, rectangle, triangle or line and hold the Pencil still for half a second: it becomes a clean shape. You can undo it.">
             <label className="switch"><input type="checkbox" role="switch" aria-label="Hold to snap shapes" checked={s.holdToSnap} onChange={(e) => s.set({ holdToSnap: e.target.checked })} /><span /></label>

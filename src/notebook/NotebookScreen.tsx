@@ -77,6 +77,7 @@ export function NotebookScreen({ id }: { id: string }) {
       getScribble: () => useSettings.getState().scribble,
       getRuler: () => { const r = useRuler.getState(); return r.visible ? r.state : null; },
       getHoldToSnap: () => useSettings.getState().holdToSnap,
+      getStabilization: () => useSettings.getState().stabilization,
       onDebug: (d) => { if (useSettings.getState().showDiagnostics) setDbg((prev) => [d, ...prev].slice(0, 12)); },
       callbacks: {
         onVisible: (layout, range) => setMounted({ frames: layout.frames, range }),
