@@ -116,8 +116,9 @@ test("page deletion removes exactly the chosen page (regression)", async ({ page
   await createNotebook(page, "Delete test");
   await openNotebook(page, "Delete test");
   for (let i = 0; i < 3; i++) {
-    await page.getByRole("button", { name: "Add page" }).click();
-    await page.getByRole("menuitem", { name: "Page at End" }).click();
+    await page.getByRole("button", { name: "Add blank page at end" }).click();
+    await expect(page.locator(".page-row")).toHaveCount(i + 2);
+    await page.waitForTimeout(350);
   }
   await expect(page.locator(".page-row")).toHaveCount(4);
   for (const [i, name] of ["Alpha", "Bravo", "Charlie", "Delta"].entries()) await renamePage(page, i + 1, name);

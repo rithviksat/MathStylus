@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 
@@ -14,10 +14,15 @@ export interface MenuItem {
 }
 
 /** A button that opens a small popover menu. Works with touch, Pencil and mouse. */
-export function MenuButton({ items, label, children, className = "icon-btn", align = "end" }: { items: MenuItem[]; label: string; children: ReactNode; className?: string; align?: "start" | "end" }) {
+export function MenuButton({ items, label, children, className = "icon-btn", align = "end", buttonRef }: { items: MenuItem[]; label: string; children: ReactNode; className?: string; align?: "start" | "end"; buttonRef?: Ref<HTMLButtonElement> }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number; maxH: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null);
+  const btn = useRef<HTMLButtonElement | null>(null);
+  const setBtn = (el: HTMLButtonElement | null) => {
+    btn.current = el;
+    if (typeof buttonRef === "function") buttonRef(el);
+    else if (buttonRef) (buttonRef as MutableRefObject<HTMLButtonElement | null>).current = el;
+  };
   const panel = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -46,7 +51,7 @@ export function MenuButton({ items, label, children, className = "icon-btn", ali
 
   return (
     <>
-      <button ref={btn} className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>
+      <button ref={setBtn} className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>
         {children}
       </button>
       {open && createPortal(

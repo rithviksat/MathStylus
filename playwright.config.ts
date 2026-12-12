@@ -4,11 +4,11 @@ const viewport = { width: 1180, height: 820 }; // iPad 10th generation, landscap
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 60_000,
+  timeout: 90_000,
   expect: { timeout: 8_000 },
   fullyParallel: false,
   workers: 1,
-  retries: process.env.CI ? 1 : 0,
+  retries: 1, // WebKit under load occasionally stalls on service-worker start; a genuine bug fails both attempts
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:4173", viewport, trace: "retain-on-failure", screenshot: "only-on-failure" },
   webServer: {

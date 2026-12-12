@@ -7,6 +7,7 @@ import { PaperSvg, paperOf } from "./PaperSvg";
 import { TEMPLATE_LABELS } from "./templates";
 import { Icon } from "../ui/Icon";
 import { MenuButton } from "../ui/Menu";
+import { LONG_PRESS_MS, LONG_PRESS_SLOP } from "../ui/doubleTap";
 
 /** Paper + the real handwriting, rendered small. Refreshes whenever the page's saved revision changes. */
 function Thumb({ page }: { page: PageRow }) {
@@ -40,6 +41,8 @@ export interface SidebarActions {
   rename(page: PageRow): void;
   duplicate(id: string): void;
   insertAfter(id: string): void;
+  /** Adds a fresh blank page at the end of the notebook. */
+  addAtEnd(): void;
   bookmark(page: PageRow): void;
   paper(id: string): void;
   moveToNotebook(ids: string[]): void;
@@ -47,20 +50,100 @@ export interface SidebarActions {
   move(id: string, dir: "up" | "down" | "top" | "bottom"): void;
 }
 
+/** Touch-and-hold opens the page menu (iOS does not fire `contextmenu` reliably). */
+function useLongPress(onLong: () => void) {
+  const timer = useRef<number>(0);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const clear = () => { window.clearTimeout(timer.current); start.current = null; };
+  return {
+    fired,
+    handlers: {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.pointerType === "mouse" && e.button !== 0) return;
+        fired.current = false;
+        start.current = { x: e.clientX, y: e.clientY };
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => { fired.current = true; start.current = null; onLong(); }, LONG_PRESS_MS);
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        const s = start.current;
+        if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > LONG_PRESS_SLOP) clear();
+      },
+      onPointerUp: clear,
+      onPointerCancel: clear,
+      onPointerLeave: clear
+    }
+  };
+}
+
+function PageRowItem({ page, index, count, current, selecting, chosen, actions, onToggle }: {
+  page: PageRow; index: number; count: number; current: boolean; selecting: boolean; chosen: boolean; actions: SidebarActions; onToggle: () => void;
+}) {
+  const menuBtn = useRef<HTMLButtonElement | null>(null);
+  const lp = useLongPress(() => { if (!selecting) menuBtn.current?.click(); });
+  const n = index + 1;
+  return (
+    <div data-row={page.id} className={`page-row${current && !selecting ? " current" : ""}${chosen ? " chosen" : ""}`}>
+      <button
+        className="page-row-hit"
+        aria-label={`Page ${n}${page.title ? `, ${page.title}` : ""}`}
+        {...lp.handlers}
+        onClick={() => {
+          if (lp.fired.current) { lp.fired.current = false; return; } // the hold already opened the menu
+          if (selecting) onToggle(); else actions.select(page.id);
+        }}
+      >
+        {selecting && <span className={`check${chosen ? " on" : ""}`}>{chosen && <Icon name="check" size={14} />}</span>}
+        <Thumb page={page} />
+        <span className="page-row-text">
+          <strong>{page.title || `Page ${n}`}</strong>
+          <small>{TEMPLATE_LABELS[page.template]}</small>
+        </span>
+        {page.isBookmarked && <Icon name="bookmark" fill size={14} className="page-bookmark" />}
+      </button>
+      {!selecting && (
+        <MenuButton
+          label={`Options for page ${n}`}
+          className="icon-btn small"
+          buttonRef={menuBtn}
+          items={[
+            { label: "Duplicate", icon: "duplicate", onSelect: () => actions.duplicate(page.id) },
+            { label: "Rename", icon: "edit", onSelect: () => actions.rename(page) },
+            { label: "Insert Blank Page After", icon: "pageAdd", onSelect: () => actions.insertAfter(page.id) },
+            { label: page.isBookmarked ? "Remove Bookmark" : "Bookmark", icon: "bookmark", onSelect: () => actions.bookmark(page) },
+            { label: "Paper Settings", icon: "paper", onSelect: () => actions.paper(page.id) },
+            { label: "Move Up", icon: "chevronUp", disabled: index === 0, divider: true, onSelect: () => actions.move(page.id, "up") },
+            { label: "Move Down", icon: "chevronDown", disabled: index === count - 1, onSelect: () => actions.move(page.id, "down") },
+            { label: "Move to Notebook…", icon: "folder", onSelect: () => actions.moveToNotebook([page.id]) },
+            { label: `Delete Page ${n}…`, icon: "trash", destructive: true, divider: true, onSelect: () => actions.remove([page.id]) }
+          ]}
+        >
+          <Icon name="more" size={18} />
+        </MenuButton>
+      )}
+    </div>
+  );
+}
+
 export function PagesSidebar({ pages, currentId, actions }: { pages: PageRow[]; currentId: string | null; actions: SidebarActions }) {
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const listRef = useRef<HTMLDivElement>(null);
+  const lastCount = useRef(pages.length);
 
   // Drop selections for pages that no longer exist.
   useEffect(() => {
     setChosen((prev) => { const ids = new Set(pages.map((p) => p.id)); const next = new Set([...prev].filter((i) => ids.has(i))); return next.size === prev.size ? prev : next; });
   }, [pages]);
 
-  // Keep the current page visible in the list.
+  // Keep the current page visible in the list (this also reveals a page that was just added).
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-row="${currentId}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [currentId]);
+    const grew = pages.length > lastCount.current;
+    lastCount.current = pages.length;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${currentId}"]`);
+    row?.scrollIntoView({ block: grew ? "center" : "nearest" });
+  }, [currentId, pages.length]);
 
   const toggle = (id: string) => setChosen((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const ids = [...chosen];
@@ -72,41 +155,15 @@ export function PagesSidebar({ pages, currentId, actions }: { pages: PageRow[]; 
         <button className="btn btn-ghost small" onClick={() => { setSelecting((s) => !s); setChosen(new Set()); }}>{selecting ? "Done" : "Select"}</button>
       </div>
       <div className="pages-list" ref={listRef}>
-        {pages.map((p, i) => {
-          const isCurrent = p.id === currentId;
-          return (
-            <div key={p.id} data-row={p.id} className={`page-row${isCurrent && !selecting ? " current" : ""}${chosen.has(p.id) ? " chosen" : ""}`}>
-              <button className="page-row-hit" onClick={() => (selecting ? toggle(p.id) : actions.select(p.id))} aria-label={`Page ${i + 1}${p.title ? `, ${p.title}` : ""}`}>
-                {selecting && <span className={`check${chosen.has(p.id) ? " on" : ""}`}>{chosen.has(p.id) && <Icon name="check" size={14} />}</span>}
-                <Thumb page={p} />
-                <span className="page-row-text">
-                  <strong>{p.title || `Page ${i + 1}`}</strong>
-                  <small>{TEMPLATE_LABELS[p.template]}</small>
-                </span>
-                {p.isBookmarked && <Icon name="bookmark" fill size={14} className="page-bookmark" />}
-              </button>
-              {!selecting && (
-                <MenuButton
-                  label={`Options for page ${i + 1}`}
-                  className="icon-btn small"
-                  items={[
-                    { label: "Rename", icon: "edit", onSelect: () => actions.rename(p) },
-                    { label: "Duplicate", icon: "duplicate", onSelect: () => actions.duplicate(p.id) },
-                    { label: "Insert Page After", icon: "pageAdd", onSelect: () => actions.insertAfter(p.id) },
-                    { label: p.isBookmarked ? "Remove Bookmark" : "Bookmark", icon: "bookmark", onSelect: () => actions.bookmark(p) },
-                    { label: "Paper Settings", icon: "paper", onSelect: () => actions.paper(p.id) },
-                    { label: "Move Up", icon: "chevronUp", disabled: i === 0, divider: true, onSelect: () => actions.move(p.id, "up") },
-                    { label: "Move Down", icon: "chevronDown", disabled: i === pages.length - 1, onSelect: () => actions.move(p.id, "down") },
-                    { label: "Move to Notebook…", icon: "folder", onSelect: () => actions.moveToNotebook([p.id]) },
-                    { label: `Delete Page ${i + 1}…`, icon: "trash", destructive: true, divider: true, onSelect: () => actions.remove([p.id]) }
-                  ]}
-                >
-                  <Icon name="more" size={18} />
-                </MenuButton>
-              )}
-            </div>
-          );
-        })}
+        {pages.map((p, i) => (
+          <PageRowItem key={p.id} page={p} index={i} count={pages.length} current={p.id === currentId} selecting={selecting} chosen={chosen.has(p.id)} actions={actions} onToggle={() => toggle(p.id)} />
+        ))}
+        {!selecting && (
+          <button className="page-add" aria-label="Add blank page at end" onClick={actions.addAtEnd}>
+            <Icon name="plus" size={20} />
+            <span>Add page</span>
+          </button>
+        )}
       </div>
       {selecting && (
         <div className="pages-bulk">

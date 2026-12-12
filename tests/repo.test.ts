@@ -105,12 +105,27 @@ describe("pages", () => {
     expect(await ink(nb.id)).toEqual(["drawing-1"]);
     expect((await repo.pagesOf(nb.id))[0]!.template).toBe("graph");
   });
-  it("new pages inherit paper from the page they follow", async () => {
+  it("a new page is always fresh and blank, never a copy of the page it follows", async () => {
+    const { nb, ids } = await makeNotebook(1);
+    await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1", spacing: 40, margins: { top: 90, left: 90, bottom: 90, right: 90 }, width: 420, height: 595 });
+    const next = await repo.addPage(nb.id, ids[0]!);
+    expect(next.template).toBe("lined"); // default paper
+    expect(next.backgroundHex).toBe("#FFFFFF");
+    expect(next.spacing).toBe(28);
+    expect(next.margins).toEqual({ top: 36, left: 36, bottom: 36, right: 36 });
+    expect([next.width, next.height]).toEqual([612, 792]);
+    expect(await repo.loadInk(next.id)).toBeNull(); // no handwriting copied
+  });
+  it("a new page can use a chosen template, or deliberately copy another page's paper", async () => {
     const { nb, ids } = await makeNotebook(1);
     await repo.updatePagePaper(ids[0]!, { template: "dotted", backgroundHex: "#FFF8E1" });
-    const next = await repo.addPage(nb.id, ids[0]!);
-    expect(next.template).toBe("dotted");
-    expect(next.backgroundHex).toBe("#FFF8E1");
+    const graph = await repo.addPage(nb.id, ids[0]!, { template: "graph" });
+    expect(graph.template).toBe("graph");
+    expect(graph.backgroundHex).toBe("#FFFFFF");
+    const like = await repo.addPage(nb.id, ids[0]!, { likePageId: ids[0]! });
+    expect(like.template).toBe("dotted");
+    expect(like.backgroundHex).toBe("#FFF8E1");
+    expect(await repo.loadInk(like.id)).toBeNull();
   });
   it("insert after places the page right behind the reference page", async () => {
     const { nb, ids } = await makeNotebook(3);

@@ -6,11 +6,14 @@ import * as repo from "../db/repo";
 import { navigate } from "../app/route";
 import { useSettings } from "../app/settings";
 import { InkStore } from "../ink/store";
-import { NotebookViewport, type SelectionInfo } from "../ink/viewport";
+import { NotebookViewport, type DebugEvent, type SelectionInfo } from "../ink/viewport";
+import { PALM_LABELS, type PalmMode } from "../ink/palm";
+import { TOOL_META, toolTitle, useToolUi } from "../ink/toolUi";
 import { useTool, INK_COLORS } from "../ink/toolState";
 import { Icon } from "../ui/Icon";
 import { MenuButton } from "../ui/Menu";
 import { useUI } from "../ui/ui";
+import { DiagnosticsHud } from "./DiagnosticsHud";
 import { PageView } from "./PageView";
 import { PagesSidebar, type SidebarActions } from "./PagesSidebar";
 import { ToolPalette } from "./ToolPalette";
@@ -40,6 +43,11 @@ export function NotebookScreen({ id }: { id: string }) {
   const tool = useTool((s) => s.tool);
   const fingerDraws = useSettings((s) => s.fingerDraws);
   const setSettings = useSettings((s) => s.set);
+  const palmMode = useSettings((s) => s.palmRejection);
+  const showDiag = useSettings((s) => s.showDiagnostics);
+  const [dbg, setDbg] = useState<DebugEvent[]>([]);
+  const eraserMode = useTool((s) => s.eraserMode);
+  const adding = useRef(false);
   const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
   const openSheet = useUI((s) => s.openSheet);
 
@@ -58,6 +66,8 @@ export function NotebookScreen({ id }: { id: string }) {
       host: h, world: w, overlay: o, store,
       getTool: () => useTool.getState(),
       getFingerDraws: () => useSettings.getState().fingerDraws,
+      getPalmMode: () => useSettings.getState().palmRejection,
+      onDebug: (d) => { if (useSettings.getState().showDiagnostics) setDbg((prev) => [d, ...prev].slice(0, 12)); },
       callbacks: {
         onVisible: (layout, range) => setMounted({ frames: layout.frames, range }),
         onCurrentPage: (pid) => { setCurrentId(pid); try { localStorage.setItem(POS_KEY(id), pid); } catch { /* private mode */ } },
@@ -124,9 +134,16 @@ export function NotebookScreen({ id }: { id: string }) {
   }, [undo, redo]);
 
   // ── page actions ──
-  const addPage = async (afterId: string | null, template?: (typeof TEMPLATE_KINDS)[number]) => {
-    const p = await repo.addPage(id, afterId, template);
-    pending.current = p.id;
+  /** Adds a fresh BLANK page (default paper). `likePageId` deliberately copies another page's paper. Guards against double-fire. */
+  const addPage = async (afterId: string | null, opts: { template?: (typeof TEMPLATE_KINDS)[number]; likePageId?: string } = {}) => {
+    if (adding.current) return;
+    adding.current = true;
+    try {
+      const p = await repo.addPage(id, afterId, { template: opts.template ?? useSettings.getState().defaultTemplate, ...(opts.likePageId ? { likePageId: opts.likePageId } : {}) });
+      pending.current = p.id;
+    } finally {
+      setTimeout(() => { adding.current = false; }, 300);
+    }
   };
 
   const requestDelete = (ids: string[]) => {
@@ -162,6 +179,7 @@ export function NotebookScreen({ id }: { id: string }) {
     rename: (p: PageRow) => openSheet({ kind: "renamePage", pageId: p.id }),
     duplicate: (pid) => void repo.duplicatePage(pid),
     insertAfter: (pid) => void addPage(pid),
+    addAtEnd: () => void addPage(list[list.length - 1]?.id ?? null),
     bookmark: (p) => void repo.updatePagePaper(p.id, { isBookmarked: !p.isBookmarked }),
     paper: (pid) => openSheet({ kind: "pagePaper", pageId: pid }),
     moveToNotebook: (ids) => openSheet({ kind: "movePages", notebookId: id, pageIds: ids }),
@@ -191,20 +209,27 @@ export function NotebookScreen({ id }: { id: string }) {
           <strong>{notebook.title}</strong>
           <span>Page {pageIndex + 1} of {list.length}</span>
         </div>
+        <button className="tool-pill" aria-label={`Current tool: ${toolTitle(tool, eraserMode)}. Tap for options`} onClick={() => useToolUi.getState().toggleSpecs()}>
+          <Icon name={TOOL_META[tool].icon} size={18} />
+          <span>{toolTitle(tool, eraserMode)}</span>
+        </button>
         <div className="nb-bar-group">
           <button className="icon-btn" aria-label="Undo" disabled={!hist.undo} onClick={undo}><Icon name="undo" size={22} /></button>
           <button className="icon-btn" aria-label="Redo" disabled={!hist.redo} onClick={redo}><Icon name="redo" size={22} /></button>
           <span className="bar-sep" />
-          <MenuButton label="Add page" items={[
-            { label: "Page After Current", icon: "pageAdd", onSelect: () => void addPage(current?.id ?? null) },
-            { label: "Page at End", icon: "plus", onSelect: () => void addPage(list[list.length - 1]?.id ?? null) },
-            ...TEMPLATE_KINDS.map((k, i) => ({ label: `New ${TEMPLATE_LABELS[k]} Page`, icon: "paper" as const, divider: i === 0, onSelect: () => void addPage(current?.id ?? null, k) }))
-          ]}><Icon name="plus" size={22} /></MenuButton>
+          <button className="icon-btn" aria-label="Add blank page" title="Add a blank page after this one" onClick={() => void addPage(current?.id ?? null)}><Icon name="plus" size={22} /></button>
+          <MenuButton label="More page options" className="icon-btn small" items={[
+            { label: "Blank page at end", icon: "plus", onSelect: () => void addPage(list[list.length - 1]?.id ?? null) },
+            { label: "New page like this one (copy paper)", icon: "duplicate", onSelect: () => current && void addPage(current.id, { likePageId: current.id }) },
+            ...TEMPLATE_KINDS.map((k, i) => ({ label: `New ${TEMPLATE_LABELS[k]} page`, icon: "paper" as const, divider: i === 0, onSelect: () => void addPage(current?.id ?? null, { template: k }) }))
+          ]}><Icon name="chevronDown" size={16} /></MenuButton>
           <button className={`icon-btn${current?.isBookmarked ? " on" : ""}`} aria-label="Bookmark page" aria-pressed={!!current?.isBookmarked} onClick={() => current && void repo.updatePagePaper(current.id, { isBookmarked: !current.isBookmarked })}><Icon name="bookmark" fill={!!current?.isBookmarked} size={22} /></button>
           <button className="icon-btn" aria-label="Paper settings" onClick={() => current && openSheet({ kind: "pagePaper", pageId: current.id })}><Icon name="paper" size={22} /></button>
           <MenuButton label="More" items={[
             { label: "Reset Zoom", icon: "search", onSelect: () => ctrl.current?.resetZoom() },
             { label: "Draw with Finger", icon: "hand", checked: fingerDraws, onSelect: () => setSettings({ fingerDraws: !fingerDraws }) },
+            ...(["off", "standard", "strict"] as PalmMode[]).map((m, i) => ({ label: `Palm rejection: ${PALM_LABELS[m].name}`, icon: "hand" as const, checked: palmMode === m, divider: i === 0, onSelect: () => setSettings({ palmRejection: m }) })),
+            { label: "Input diagnostics", icon: "search", checked: showDiag, onSelect: () => { setSettings({ showDiagnostics: !showDiag }); setDbg([]); } },
             { label: `Delete Page ${pageIndex + 1}…`, icon: "trash", destructive: true, divider: true, disabled: list.length <= 1, onSelect: () => current && requestDelete([current.id]) }
           ]}><Icon name="more" size={22} /></MenuButton>
         </div>
@@ -236,6 +261,7 @@ export function NotebookScreen({ id }: { id: string }) {
             <button className="paste-chip" onClick={() => ctrl.current?.pasteClipboard()}><Icon name="paste" size={18} />Paste</button>
           )}
           <ToolPalette />
+          {showDiag && <DiagnosticsHud events={dbg} palm={PALM_LABELS[palmMode].name} />}
         </div>
       </div>
     </div>

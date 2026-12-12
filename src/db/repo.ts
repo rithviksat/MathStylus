@@ -169,16 +169,27 @@ async function clonePage(src: PageRow, notebookId: string, orderIndex: number): 
   return copy;
 }
 
-/** Inserts a new page after `afterId` (or at the end). Inherits paper from `afterId` unless a template is given. */
-export async function addPage(notebookId: string, afterId: string | null, template?: TemplateKind): Promise<PageRow> {
+export interface AddPageOptions {
+  /** Paper for the new page. Defaults to "lined" (callers pass the user's default template). */
+  template?: TemplateKind;
+  /** Copy the PAPER (never the handwriting) of this page instead of using a fresh default page. */
+  likePageId?: string;
+}
+
+/**
+ * Inserts a NEW BLANK page after `afterId` (or at the end) with default paper: white, Letter, standard margins.
+ * It never copies another page's paper unless `likePageId` is given, and never copies handwriting.
+ */
+export async function addPage(notebookId: string, afterId: string | null, opts: AddPageOptions = {}): Promise<PageRow> {
   return db.transaction("rw", tables(), async () => {
     const ordered = await pagesOf(notebookId);
     const after = afterId ? ordered.find((p) => p.id === afterId) : undefined;
-    const page = newPageRow(notebookId, ordered.length, template ?? after?.template ?? "lined");
-    if (after && !template) {
+    const page = newPageRow(notebookId, ordered.length, opts.template ?? "lined");
+    const like = opts.likePageId ? await db.pages.get(opts.likePageId) : undefined;
+    if (like) {
       Object.assign(page, {
-        template: after.template, backgroundHex: after.backgroundHex, gridHex: after.gridHex, spacing: after.spacing,
-        width: after.width, height: after.height, margins: { ...after.margins }
+        template: like.template, backgroundHex: like.backgroundHex, gridHex: like.gridHex, spacing: like.spacing,
+        width: like.width, height: like.height, margins: { ...like.margins }
       });
     }
     await db.pages.add(page);

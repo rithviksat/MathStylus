@@ -22,8 +22,8 @@ test("screenshots for design review", async ({ page }) => {
   await drawLine(page, [90, 260], [330, 260]);
   await page.waitForTimeout(900);
   await page.screenshot({ path: "e2e/shots/4-notebook.png" });
-  await page.getByRole("button", { name: "Add page" }).click();
-  await page.getByRole("menuitem", { name: "New Graph Paper Page" }).click();
+  await page.getByRole("button", { name: "More page options" }).click();
+  await page.getByRole("menuitem", { name: "New Graph Paper page" }).click();
   await page.waitForTimeout(700);
   await page.screenshot({ path: "e2e/shots/5-two-pages.png" });
   await page.getByRole("button", { name: "Back to library" }).click();

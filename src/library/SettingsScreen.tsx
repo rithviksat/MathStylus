@@ -3,6 +3,7 @@ import { ACCENTS, useSettings, type Appearance } from "../app/settings";
 import { exportBackup, parseBackup, restoreBackup, saveBlob } from "../db/backup";
 import { requestPersistentStorage } from "../db/db";
 import { SORT_LABELS, type SortOption } from "../core/sorting";
+import { PALM_LABELS, type PalmMode } from "../ink/palm";
 import { TEMPLATE_KINDS, TEMPLATE_LABELS, type TemplateKind } from "../notebook/templates";
 import { useUI } from "../ui/ui";
 import { Icon } from "../ui/Icon";
@@ -72,6 +73,17 @@ export function SettingsScreen() {
         <Group title="Writing">
           <Row label="Draw with finger" hint="Off (recommended): the Apple Pencil writes, fingers scroll and pinch-zoom. On: one finger writes, two fingers scroll and zoom.">
             <label className="switch"><input type="checkbox" checked={s.fingerDraws} onChange={(e) => s.set({ fingerDraws: e.target.checked })} /><span /></label>
+          </Row>
+        </Group>
+
+        <Group title="Palm and wrist rejection">
+          <Row label="Palm rejection" hint={PALM_LABELS[s.palmRejection].hint}>
+            <div className="segmented" role="radiogroup" aria-label="Palm rejection">
+              {(["off", "standard", "strict"] as PalmMode[]).map((m) => <button key={m} role="radio" aria-checked={s.palmRejection === m} className={s.palmRejection === m ? "on" : ""} onClick={() => s.set({ palmRejection: m })}>{PALM_LABELS[m].name}</button>)}
+            </div>
+          </Row>
+          <Row label="Show input diagnostics" hint="Troubleshooting: shows what the iPad reports for each touch and Pencil event while you use a notebook.">
+            <label className="switch"><input type="checkbox" checked={s.showDiagnostics} onChange={(e) => s.set({ showDiagnostics: e.target.checked })} /><span /></label>
           </Row>
         </Group>
 

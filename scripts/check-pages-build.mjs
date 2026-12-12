@@ -6,13 +6,15 @@ import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "@playwright/test";
 
 const viteBin = fileURLToPath(new URL("../node_modules/vite/bin/vite.js", import.meta.url));
+// LIVE_URL=https://rithviksat.github.io/MathStylus/ node scripts/check-pages-build.mjs   -> test the deployed site instead
 const PORT = 4174;
-const server = spawn(process.execPath, [viteBin, "preview", "--port", String(PORT), "--strictPort"], {
+const live = process.env.LIVE_URL;
+const server = live ? null : spawn(process.execPath, [viteBin, "preview", "--port", String(PORT), "--strictPort"], {
   env: { ...process.env, BASE_PATH: "/MathStylus/" },
   stdio: "ignore"
 });
 
-const url = `http://localhost:${PORT}/MathStylus/`;
+const url = live ?? `http://localhost:${PORT}/MathStylus/`;
 for (let i = 0; i < 50; i++) {
   try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
   await new Promise((r) => setTimeout(r, 200));
@@ -41,6 +43,6 @@ try {
     await browser.close();
   }
 } finally {
-  server.kill();
+  server?.kill();
 }
 process.exit(failed ? 1 : 0);

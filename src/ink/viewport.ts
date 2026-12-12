@@ -5,6 +5,7 @@ import {
   erasePartOfStroke, fractionInside, rotateScaleAbout, strokeBounds, sweepHitsStroke, transformStroke, unionBounds, type Affine
 } from "./geometry";
 import { addStrokes, removeStrokes, replaceStrokes } from "./history";
+import { PalmFilter, type PalmMode } from "./palm";
 import { outlinePolygon, polygonToPath } from "./render";
 import type { InkStore } from "./store";
 import { useTool, type ToolState } from "./toolState";
@@ -28,7 +29,23 @@ export interface ViewportOptions {
   getTool: () => ToolState;
   /** Finger draws instead of navigating (two fingers always navigate). */
   getFingerDraws: () => boolean;
+  getPalmMode: () => PalmMode;
+  /** Optional input diagnostics: what the device really reports, and why a touch was accepted or ignored. */
+  onDebug?: (d: DebugEvent) => void;
   callbacks: ViewportCallbacks;
+}
+
+export interface DebugEvent {
+  type: "down" | "move" | "up" | "cancel";
+  pointerType: string;
+  width: number;
+  height: number;
+  pressure: number;
+  accepted: boolean;
+  reason: string;
+  touches: number;
+  penDown: boolean;
+  zoom: number;
 }
 
 interface LiveStroke { frame: PageFrame; pts: number[]; tool: "pen" | "pencil" | "highlighter"; color: string; width: number; opacity: number }
@@ -38,7 +55,8 @@ type Drag =
   | { kind: "scale"; anchorX: number; anchorY: number; startDist: number }
   | { kind: "rotate"; cx: number; cy: number; startAngle: number };
 
-const PALM_TIMEOUT_MS = 450;
+const PAN_SLOP = 8; // px a finger must travel before the page starts scrolling (a resting hand will not)
+const STALE_TOUCH_MS = 3000;
 const HANDLE = 9; // screen px radius for handle hit-testing
 let clipboard: Stroke[] = [];
 
@@ -59,13 +77,15 @@ export class NotebookViewport {
   private destroyed = false;
 
   // pointers
-  private touches = new Map<number, { x: number; y: number }>();
+  private touches = new Map<number, { x: number; y: number; t: number }>();
+  private palm: PalmFilter;
+  private panActive = false;
+  private panOrigin = { x: 0, y: 0 };
+  private debugMoveAt = 0;
   private pinchStart: { cam: Camera; mid: { x: number; y: number }; dist: number } | null = null;
   private panLast: { x: number; y: number; t: number } | null = null;
   private velocity = { x: 0, y: 0 };
   private inertia = 0;
-  private lastPenTime = -1e9;
-  private penDown = false;
   private activeInk: number | null = null;
   private lastTap: { t: number; x: number; y: number } | null = null;
   private tapCandidate: { x: number; y: number; t: number; moved: boolean } | null = null;
@@ -83,6 +103,7 @@ export class NotebookViewport {
 
   constructor(options: ViewportOptions) {
     this.o = options;
+    this.palm = new PalmFilter(options.getPalmMode);
     const h = options.host;
     h.addEventListener("pointerdown", this.onDown);
     h.addEventListener("pointermove", this.onMove);
@@ -254,16 +275,40 @@ export class NotebookViewport {
 
   // ───────────────────────── pointer events ─────────────────────────
 
+  private debug(type: DebugEvent["type"], e: PointerEvent, accepted: boolean, reason: string): void {
+    const cb = this.o.onDebug;
+    if (!cb) return;
+    cb({
+      type, pointerType: e.pointerType, width: Math.round(e.width), height: Math.round(e.height),
+      pressure: Math.round(e.pressure * 100) / 100, accepted, reason,
+      touches: this.touches.size, penDown: this.palm.isPenDown, zoom: Math.round(this.cam.zoom * 100) / 100
+    });
+  }
+
+  /** Forget fingers whose pointerup/cancel we never saw, so one lost event can't break gestures forever. */
+  private purgeStaleTouches(now: number): void {
+    for (const [id, t] of this.touches) if (now - t.t > STALE_TOUCH_MS) this.touches.delete(id);
+    if (this.touches.size < 2) this.pinchStart = null;
+    if (this.touches.size === 0) { this.panLast = null; this.panActive = false; }
+  }
+
   private onDown = (e: PointerEvent) => {
     e.preventDefault();
     const p = this.local(e);
     const now = performance.now();
-    if (e.pointerType === "pen") { this.penDown = true; this.lastPenTime = now; this.cancelTouchGestures(); }
+    this.purgeStaleTouches(now);
+    if (e.pointerType === "pen") { this.palm.penDown(now); this.cancelTouchGestures(); }
 
     if (e.pointerType === "touch") {
-      // Palm rejection: ignore touches while / right after the pencil is in use, and very large contacts.
-      if (this.penDown || now - this.lastPenTime < PALM_TIMEOUT_MS || e.width > 40 || e.height > 40) return;
+      // Palm rejection (user-selectable: off / standard / strict). Contact SIZE is only used in strict mode,
+      // because Safari reports fairly large sizes for ordinary fingers.
+      const d = this.palm.decide(e.width, e.height, now);
+      this.debug("down", e, !d.ignore, d.reason);
+      if (d.ignore) return;
+      this.palm.recordAccepted(e.width, e.height);
       if (this.activeInk !== null && !this.o.getFingerDraws()) return;
+    } else {
+      this.debug("down", e, true, e.pointerType);
     }
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
@@ -272,7 +317,7 @@ export class NotebookViewport {
     cancelAnimationFrame(this.anim);
 
     if (e.pointerType === "touch") {
-      this.touches.set(e.pointerId, p);
+      this.touches.set(e.pointerId, { ...p, t: now });
       if (this.touches.size >= 2) {
         this.abortInk();
         this.startPinch();
@@ -287,6 +332,8 @@ export class NotebookViewport {
     }
     if (e.pointerType === "touch") {
       this.panLast = { ...p, t: now };
+      this.panOrigin = { x: p.x, y: p.y };
+      this.panActive = false;
       this.velocity = { x: 0, y: 0 };
       this.tapCandidate = { x: p.x, y: p.y, t: now, moved: false };
     }
@@ -294,7 +341,9 @@ export class NotebookViewport {
 
   private onMove = (e: PointerEvent) => {
     const p = this.local(e);
-    if (e.pointerType === "pen") this.lastPenTime = performance.now();
+    const now = performance.now();
+    if (e.pointerType === "pen") this.palm.penMove(now);
+    if (now - this.debugMoveAt > 250) { this.debugMoveAt = now; this.debug("move", e, true, ""); }
 
     if (this.activeInk === e.pointerId) {
       e.preventDefault();
@@ -309,9 +358,9 @@ export class NotebookViewport {
     }
     if (e.pointerType !== "touch" || !this.touches.has(e.pointerId)) return;
     e.preventDefault();
-    this.touches.set(e.pointerId, p);
+    this.touches.set(e.pointerId, { ...p, t: now });
     if (this.touches.size >= 2 && this.pinchStart) {
-      const [a, b] = [...this.touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const [a, b] = [...this.touches.values()] as unknown as [{ x: number; y: number }, { x: number; y: number }];
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       this.cam = pinch(this.pinchStart.cam, this.pinchStart.mid, this.pinchStart.dist, mid, dist);
@@ -319,19 +368,26 @@ export class NotebookViewport {
       return;
     }
     if (this.panLast) {
-      const now = performance.now();
+      if (!this.panActive) {
+        if (Math.hypot(p.x - this.panOrigin.x, p.y - this.panOrigin.y) < PAN_SLOP) return; // still a tap or a resting finger
+        this.panActive = true;
+        if (this.tapCandidate) this.tapCandidate.moved = true;
+        this.panLast = { ...p, t: now };
+        return;
+      }
       const dx = p.x - this.panLast.x, dy = p.y - this.panLast.y;
       const dt = Math.max(1, now - this.panLast.t);
       this.velocity = { x: dx / dt, y: dy / dt };
       this.panLast = { ...p, t: now };
-      if (this.tapCandidate && Math.hypot(p.x - this.tapCandidate.x, p.y - this.tapCandidate.y) > 8) this.tapCandidate.moved = true;
       this.cam = { ...this.cam, tx: this.cam.tx + dx, ty: this.cam.ty + dy };
       this.applyCamera();
     }
   };
 
   private onUp = (e: PointerEvent) => {
-    if (e.pointerType === "pen") { this.penDown = false; this.lastPenTime = performance.now(); }
+    const now = performance.now();
+    if (e.pointerType === "pen") this.palm.penUp(now);
+    this.debug("up", e, true, "");
     try { this.o.host.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     if (this.activeInk === e.pointerId) {
       this.touches.delete(e.pointerId);
@@ -344,23 +400,27 @@ export class NotebookViewport {
       const p = this.local(e);
       this.touches.delete(e.pointerId);
       if (this.pinchStart) {
-        if (this.touches.size < 2) { this.pinchStart = null; this.panLast = null; }
-        if (this.touches.size === 1) { const [rest] = [...this.touches.values()]; if (rest) this.panLast = { ...rest, t: performance.now() }; }
+        if (this.touches.size < 2) { this.pinchStart = null; this.panLast = null; this.panActive = false; }
+        if (this.touches.size === 1) {
+          const [rest] = [...this.touches.values()];
+          if (rest) { this.panLast = { x: rest.x, y: rest.y, t: now }; this.panOrigin = { x: rest.x, y: rest.y }; this.panActive = true; }
+        }
         return;
       }
       const tc = this.tapCandidate;
-      if (tc && !tc.moved && performance.now() - tc.t < 300) this.handleTap(p);
-      else this.startInertia();
-      this.panLast = null; this.tapCandidate = null;
+      if (tc && !tc.moved && now - tc.t < 300) this.handleTap(p);
+      else if (this.panActive) this.startInertia();
+      this.panLast = null; this.tapCandidate = null; this.panActive = false;
     }
   };
 
   private onCancel = (e: PointerEvent) => {
-    if (e.pointerType === "pen") this.penDown = false;
+    if (e.pointerType === "pen") this.palm.penUp(performance.now());
+    this.debug("cancel", e, true, "browser cancelled the pointer");
     if (this.activeInk === e.pointerId) { this.abortInk(); }
     this.touches.delete(e.pointerId);
     if (this.touches.size < 2) this.pinchStart = null;
-    this.panLast = null;
+    this.panLast = null; this.panActive = false;
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -375,12 +435,12 @@ export class NotebookViewport {
   };
 
   private cancelTouchGestures(): void {
-    this.touches.clear(); this.pinchStart = null; this.panLast = null; this.tapCandidate = null;
+    this.touches.clear(); this.pinchStart = null; this.panLast = null; this.panActive = false; this.tapCandidate = null;
     cancelAnimationFrame(this.inertia);
   }
 
   private startPinch(): void {
-    const [a, b] = [...this.touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    const [a, b] = [...this.touches.values()] as unknown as [{ x: number; y: number }, { x: number; y: number }];
     this.pinchStart = { cam: { ...this.cam }, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) };
     this.panLast = null; this.tapCandidate = null;
   }
