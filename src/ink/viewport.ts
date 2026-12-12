@@ -51,7 +51,7 @@ export interface ViewportOptions {
 }
 
 export interface DebugEvent {
-  type: "down" | "move" | "up" | "cancel";
+  type: "down" | "move" | "up" | "cancel" | "ink";
   pointerType: string;
   width: number;
   height: number;
@@ -109,6 +109,11 @@ export class NotebookViewport {
   private velocity = { x: 0, y: 0 };
   private inertia = 0;
   private activeInk: number | null = null;
+  /** pointerType of the pointer that owns the current stroke, where it last was, and when we last heard from it. */
+  private inkType = "";
+  private lastInkPoint: { x: number; y: number } | null = null;
+  private inkEventAt = 0;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
   private lastTap: { t: number; x: number; y: number } | null = null;
   private tapCandidate: { x: number; y: number; t: number; moved: boolean } | null = null;
 
@@ -134,6 +139,13 @@ export class NotebookViewport {
     h.addEventListener("pointerup", this.onUp);
     h.addEventListener("pointercancel", this.onCancel);
     h.addEventListener("wheel", this.onWheel, { passive: false });
+    h.addEventListener("lostpointercapture", this.onLostCapture);
+    window.addEventListener("pointerup", this.onWindowEnd);
+    window.addEventListener("pointercancel", this.onWindowEnd);
+    // If a pointer-up is ever lost, a stroke must not stay "active" and swallow the next one.
+    this.watchdog = setInterval(() => {
+      if (this.activeInk !== null && performance.now() - this.inkEventAt > 8000) this.finishInk("recovered stale stroke (no events for 8 s)");
+    }, 2000);
     h.addEventListener("contextmenu", this.prevent);
     document.addEventListener("gesturestart", this.prevent as EventListener);
     document.addEventListener("gesturechange", this.prevent as EventListener);
@@ -147,6 +159,10 @@ export class NotebookViewport {
     h.removeEventListener("pointerup", this.onUp);
     h.removeEventListener("pointercancel", this.onCancel);
     h.removeEventListener("wheel", this.onWheel);
+    h.removeEventListener("lostpointercapture", this.onLostCapture);
+    window.removeEventListener("pointerup", this.onWindowEnd);
+    window.removeEventListener("pointercancel", this.onWindowEnd);
+    if (this.watchdog) clearInterval(this.watchdog);
     h.removeEventListener("contextmenu", this.prevent);
     document.removeEventListener("gesturestart", this.prevent as EventListener);
     document.removeEventListener("gesturechange", this.prevent as EventListener);
@@ -280,6 +296,20 @@ export class NotebookViewport {
     return this.layout.frames.find((f) => w.y >= f.y && w.y <= f.maxY) ?? null;
   }
 
+  /** The page under the point, or the closest page within ~40 px (so a stroke started in the gap between pages still writes). */
+  private nearestFrame(sx: number, sy: number): PageFrame | null {
+    const inside = this.frameAtScreen(sx, sy);
+    if (inside) return inside;
+    const w = screenToWorld(this.cam, sx, sy);
+    const reach = 40 / this.cam.zoom;
+    let best: PageFrame | null = null, bestD = reach;
+    for (const f of this.layout.frames) {
+      const d = w.y < f.y ? f.y - w.y : w.y - f.maxY;
+      if (d >= 0 && d <= bestD) { best = f; bestD = d; }
+    }
+    return best;
+  }
+
   private toPage(frame: PageFrame, sx: number, sy: number): { x: number; y: number } {
     const w = screenToWorld(this.cam, sx, sy);
     return { x: (w.x - frame.x) / frame.scale, y: (w.y - frame.y) / frame.scale };
@@ -317,6 +347,30 @@ export class NotebookViewport {
     if (this.touches.size === 0) { this.panLast = null; this.panActive = false; }
   }
 
+  private inkLog(reason: string): void {
+    this.o.onDebug?.({ type: "ink", pointerType: this.inkType || "pen", width: 0, height: 0, pressure: 0, accepted: true, reason, touches: this.touches.size, penDown: this.palm.isPenDown, zoom: Math.round(this.cam.zoom * 100) / 100 });
+  }
+
+  /** Ends the current stroke WITHOUT losing it: whatever was drawn so far is committed. */
+  private finishInk(reason: string): void {
+    if (this.activeInk === null) return;
+    this.inkLog(reason);
+    const p = this.lastInkPoint ?? { x: 0, y: 0 };
+    this.activeInk = null;
+    this.endTool(p);
+    this.requestFrame();
+  }
+
+  private onLostCapture = (e: PointerEvent) => {
+    if (this.activeInk === e.pointerId) this.finishInk("capture lost: committed what was drawn");
+  };
+
+  /** Backup for a pointer-up / cancel that never reached the writing surface. */
+  private onWindowEnd = (e: PointerEvent) => {
+    if (e.pointerType === "pen") this.palm.penUp(performance.now());
+    if (this.activeInk === e.pointerId) this.finishInk(`${e.type} outside the page: committed`);
+  };
+
   private onDown = (e: PointerEvent) => {
     // While editing objects, pen/mouse presses ON an object belong to that object (drag, resize, edit text).
     const tool = this.o.getTool().tool;
@@ -353,10 +407,18 @@ export class NotebookViewport {
       }
     }
 
-    if (this.isInkPointer(e) && this.activeInk === null) {
-      this.activeInk = e.pointerId;
-      this.beginTool(e, p);
-      return;
+    if (this.isInkPointer(e)) {
+      // "Last pen wins": a new pen/mouse press while an older stroke is still marked active means we missed its
+      // lift-off. Finish it (keeping what was drawn) instead of ignoring the new stroke.
+      if (this.activeInk !== null && e.pointerType !== "touch") this.finishInk("recovered stale stroke (new pen down)");
+      if (this.activeInk === null) {
+        this.activeInk = e.pointerId;
+        this.inkType = e.pointerType;
+        this.inkEventAt = now;
+        this.lastInkPoint = p;
+        this.beginTool(e, p);
+        return;
+      }
     }
     if (e.pointerType === "touch") {
       this.panLast = { ...p, t: now };
@@ -375,9 +437,11 @@ export class NotebookViewport {
 
     if (this.activeInk === e.pointerId) {
       e.preventDefault();
+      this.inkEventAt = now;
+      if (e.pointerType === "mouse" && e.buttons === 0) { this.finishInk("mouse button released: committed"); return; }
       const events = e.getCoalescedEvents?.() ?? [];
       const list = events.length > 0 ? events : [e];
-      for (const ce of list) this.moveTool(ce, this.local(ce));
+      for (const ce of list) { const q = this.local(ce); this.lastInkPoint = q; this.moveTool(ce, q); }
       this.requestFrame();
       return;
     }
@@ -419,8 +483,8 @@ export class NotebookViewport {
     try { this.o.host.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     if (this.activeInk === e.pointerId) {
       this.touches.delete(e.pointerId);
-      this.endTool(e, this.local(e));
       this.activeInk = null;
+      this.endTool(this.local(e));
       this.requestFrame();
       return;
     }
@@ -445,7 +509,7 @@ export class NotebookViewport {
   private onCancel = (e: PointerEvent) => {
     if (e.pointerType === "pen") this.palm.penUp(performance.now());
     this.debug("cancel", e, true, "browser cancelled the pointer");
-    if (this.activeInk === e.pointerId) { this.abortInk(); }
+    if (this.activeInk === e.pointerId) this.finishInk("cancelled by the browser: committed what was drawn");
     this.touches.delete(e.pointerId);
     if (this.touches.size < 2) this.pinchStart = null;
     this.panLast = null; this.panActive = false;
@@ -528,7 +592,7 @@ export class NotebookViewport {
         this.tapTool = { frame: this.frameAtScreen(p.x, p.y), x: p.x, y: p.y, moved: false };
         break;
       case "shape": {
-        const frame = this.frameAtScreen(p.x, p.y);
+        const frame = this.nearestFrame(p.x, p.y);
         if (!frame) { this.activeInk = null; return; }
         const q = this.toPage(frame, p.x, p.y);
         this.liveShape = { frame, kind: t.shapeKind, a: q, b: q, color: t.shape.color, width: t.shape.width, opacity: t.shape.opacity };
@@ -536,7 +600,7 @@ export class NotebookViewport {
         break;
       }
       default: {
-        const frame = this.frameAtScreen(p.x, p.y);
+        const frame = this.nearestFrame(p.x, p.y);
         if (!frame) { this.activeInk = null; return; }
         const s = t[t.tool];
         const ruler = this.o.getRuler();
@@ -575,7 +639,7 @@ export class NotebookViewport {
     }
   }
 
-  private endTool(_e: PointerEvent, p: { x: number; y: number }): void {
+  private endTool(p: { x: number; y: number }): void {
     const t = this.o.getTool().tool;
     if (t === "hand") { this.panLast = null; return; }
     if (t === "laser") { this.laserDown = false; return; }

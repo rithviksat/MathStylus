@@ -396,3 +396,5 @@ select { appearance: none; -webkit-appearance: none; height: 40px; padding: 0 34
 .palette-tools .palette-tool { width: 42px; flex: none; }
 .palette-tools .palette-sep { margin: 0 2px; }
 @media (max-width: 700px) { .palette-tools { flex-wrap: wrap; } }
+
+.hud-ink { color: #ffe08a; }
